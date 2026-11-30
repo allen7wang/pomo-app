@@ -30,3 +30,9 @@ node --test            # 业务规则、迁移、复盘与同步；共享场景�
 ## 发布
 
 运行包是把 `web/` 复制到 `workbench-runtime` 分支根目录。入口为 `project-management/private-web` 的 `habitica-pomodoro-web`，由统一工作台的 Google 登录保护。所有资源使用相对路径，无需构建，也没有第三方前端依赖。
+
+### Identity Hub 迁移准备
+
+`identity-state.mjs` 使用现有 v1→v2 合并与版本校验读取完整原始备份。工作台所有者专属导出页会读取 `habitica-pomodoro-web:v1`、`habitica-pomodoro-web:v2` 两个历史键，保留原始字符串，不修改浏览器数据。Habitica API Token 只在页面内存，不属于导出范围。
+
+账号版上线前需把计时修改和远端操作区分开，确保服务器确认同一版本的唯一变更后才执行 Habitica 操作。两个浏览器同时结束同一计时时不能重复计分，网络回执丢失必须保留可核对的状态。
