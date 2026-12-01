@@ -12,7 +12,7 @@ import {
   chronologicalSessions, duration, earliestDate, focusReview, historySummary, nextPage, pageEnd, pageForDate, reviewRanges, summarizeTasks,
 } from './review.mjs';
 import { applyBlockTemplate, blockTemplates, templateRanges } from './block-templates.mjs';
-import { planResults, removePlan, savePlan } from './plans.mjs';
+import { blockBudgets, planResults, recommendPlanBlock, removePlan, savePlan } from './plans.mjs';
 import { legacyKey, loadState, saveState, storageKey } from './storage.mjs';
 import { createApi, createBudget, isValidUserId, ownerKey, roleFigures } from './habitica.mjs';
 import { createSync } from './sync.mjs';
@@ -37,6 +37,7 @@ const qishi = createAmbient({ presets: Array.isArray(catalog.presets) ? catalog.
 const budgets = new Map();
 const remindedBlocks = new Set();
 let selectedTask = '';
+let refreshPlanPreview;
 let review = { range: 7, page: null, day: null, sessions: 0, dayTasks: false, tasks: false };
 let lastCalendar = '';
 let lastTimer = '';
@@ -458,7 +459,10 @@ function renderTasks(day, plans) {
   $('#task-actions').innerHTML = `${connected ? `<button class="button button-quiet" type="button" data-action="sync" ${syncBusy ? 'disabled' : ''}>${icon('sync')} ${syncBusy ? '同步中…' : '同步 Habitica'}</button>` : ''}<button class="button button-primary" type="button" data-action="add" data-category="0">${icon('plus')} 添加任务</button>`;
   const syncNotice = connected && (pending || syncMessage)
     ? `<p class="notice sync-notice" role="status">${pending ? `本机有 ${pending} 项修改待同步到 Habitica。` : ''}${escape(syncMessage)}</p>` : '';
+  const budgetRows = blockBudgets(state.settings, plans).filter(budget => budget.planned > 0).map(({ index, planned, target }) =>
+    `<li ${planned > target ? 'class="over-budget"' : ''}>B${index + 1} · 已排 ${planned} / 目标 ${target}${planned > target ? ` · 超出 ${planned - target} 个` : ''}</li>`).join('');
   const planBoard = plans.length ? `<article class="panel plan-board"><div class="panel-heading"><h2>今日时间块安排</h2><span class="badge">任务日 ${day}</span></div>
+    ${budgetRows ? `<ul class="plan-budgets" aria-label="各时段的番茄预算">${budgetRows}</ul>` : ''}
     <ul class="task-list">${planRows(plans, day, { interactive: true, removable: true })}</ul></article>` : '';
   $('#task-board').innerHTML = `${syncNotice}${planBoard}<div class="category-grid">${categoryPanels}</div>
     <article class="panel later-panel"><div class="panel-heading"><h2>昨天 · ${yesterday}</h2><span class="badge">只读</span></div>
@@ -544,6 +548,7 @@ function renderData() {
   const plans = planResults(state, day);
   renderFocus(now, day, today, plans);
   renderTasks(day, plans);
+  refreshPlanPreview?.();
   renderReview(today);
   for (const bar of document.querySelectorAll('.bar')) bar.style.height = `${bar.dataset.height}%`;
 }
@@ -590,7 +595,10 @@ function showDialog(title, fields, submit, handleSubmit, { wide = false } = {}) 
 
 dialog.addEventListener('close', () => {
   sounds.stopPreview();
-  if (!dialog.open) dialog.replaceChildren();
+  if (!dialog.open) {
+    refreshPlanPreview = null;
+    dialog.replaceChildren();
+  }
 });
 
 function confirm(title, message, submit, callback) {
@@ -703,20 +711,81 @@ function planDialog({ key: day, id: taskId }) {
   const plan = state.plans[day]?.find(row => row.taskId === taskId);
   const settings = state.settings;
   const selected = plan && plan.block < settings.blockCount ? plan.block : blockIndexAt(settings, Date.now());
-  const options = settings.blockTimeRanges.slice(0, settings.blockCount).map((range, i) =>
-    `<option value="${i}" ${i === selected ? 'selected' : ''}>B${i + 1} · ${rangeLabel(range)} ${escape(settings.blockGoals[i])}</option>`).join('');
+  let budgets = blockBudgets(settings, state.plans[day], taskId);
+  if (!budgets.length) return announce('请先开启时间块。');
+  const optionLabel = ({ index, range, target, planned }) =>
+    `B${index + 1} · ${range} ${state.settings.blockGoals[index] || ''} · 可排 ${Math.max(0, target - planned)} 个`;
+  const options = budgets.map(b => `<option value="${b.index}" ${b.index === selected ? 'selected' : ''}>${escape(optionLabel(b))}</option>`).join('');
   showDialog('安排时间块', `<p>${escape(found.task.title)} · ${day}</p>
     <label>计划时段<select name="block">${options}</select></label>
-    <label>预计番茄数<input name="estimate" type="number" min="1" max="12" step="1" required value="${plan?.estimate ?? 1}"></label>`,
-  '保存安排', values => changeState((current, now) => {
-    if (!writable) throw new Error('浏览器存储不可写，暂时无法保存安排。');
+    <label>预计番茄数<input name="estimate" type="number" min="1" max="12" step="1" required value="${plan?.estimate ?? 1}"></label>
+    <div class="budget-preview"><p id="plan-projection" role="status"></p>
+      <p class="muted" id="plan-suggestion"></p><button id="use-suggestion" class="text-button" type="button" hidden></button></div>`,
+  '保存安排', values => {
     const block = Number(values.get('block'));
-    if (block >= current.settings.blockCount || !current.settings.blockTimeRanges[block] ||
-        rangeLabel(current.settings.blockTimeRanges[block]) !== rangeLabel(settings.blockTimeRanges[block]))
-      throw new Error('所选时段已变化，请关闭后重新排期。');
-    savePlan(current, now, { day, taskId, previousId: plan?.id ?? null, block, estimate: Number(values.get('estimate')) });
-    return '已保存时间块安排。';
-  }));
+    const preview = { previousPlan: plan, budget: budgets[block] };
+    return changeState((current, now) => {
+      savePlan(current, now, { day, taskId, previousId: plan?.id ?? null, block, estimate: Number(values.get('estimate')), preview });
+      return '已保存时间块安排。';
+    }, { requireSave: true });
+  });
+  const form = dialog.querySelector('form');
+  const projection = $('#plan-projection');
+  const suggestion = $('#plan-suggestion');
+  const choose = $('#use-suggestion');
+  const suggested = () => recommendPlanBlock(state.settings, budgets, form.elements.estimate.valueAsNumber, Date.now());
+  function updateBudget() {
+    if (!dialog.open || !dialog.contains(form)) return;
+    choose.hidden = true;
+    const latest = blockBudgets(state.settings, state.plans[day], taskId);
+    const field = form.elements.block;
+    const index = Number(field.value);
+    if (day !== logicalDayKey(state.settings, Date.now()) || latest[index]?.range !== budgets[index].range) {
+      projection.textContent = '任务日或时段已变化，请关闭后重新排期。';
+      projection.classList.remove('over-budget');
+      suggestion.textContent = '';
+      return;
+    }
+    budgets = latest;
+    field.options.length = budgets.length;
+    for (const b of budgets) {
+      field.options[b.index].value = String(b.index);
+      field.options[b.index].textContent = optionLabel(b);
+    }
+    field.value = String(index);
+    const budget = budgets[index];
+    const input = form.elements.estimate;
+    if (!input.validity.valid) {
+      projection.textContent = '请输入 1 到 12 的整数番茄数。';
+      projection.classList.remove('over-budget');
+      suggestion.textContent = '';
+      return;
+    }
+    const total = budget.planned + input.valueAsNumber;
+    projection.textContent = `保存后已排 ${total} / 目标 ${budget.target} 个番茄 · ${total > budget.target
+      ? `超出 ${total - budget.target} 个，仍可保存` : `剩余 ${budget.target - total} 个`}`;
+    projection.classList.toggle('over-budget', total > budget.target);
+    const next = suggested();
+    if (next === null) suggestion.textContent = '当前及后续时段的预算均不足，可调整预计数或手动选择时段。';
+    else if (next === budget.index) suggestion.textContent = '已选中当前或接下来最早有足够预算的时段。';
+    else {
+      suggestion.textContent = '当前或接下来最早有足够预算的时段';
+      choose.textContent = `选用 B${next + 1} · ${budgets[next].range}`;
+      choose.dataset.index = String(next);
+      choose.hidden = false;
+    }
+  }
+  form.addEventListener('input', updateBudget);
+  choose.addEventListener('click', () => {
+    const displayed = choose.textContent;
+    updateBudget();
+    if (choose.hidden || choose.textContent !== displayed) return;
+    form.elements.block.value = choose.dataset.index;
+    updateBudget();
+    form.elements.block.focus();
+  });
+  refreshPlanPreview = updateBudget;
+  updateBudget();
 }
 
 function taskDialog(category, existing) {

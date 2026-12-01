@@ -1,5 +1,5 @@
 // A plan belongs to a task day. Labels and estimates survive later task or schedule changes.
-import { logicalDayKey, newId, parseDayKey, rangeLabel } from './model.mjs';
+import { logicalDayKey, minuteOfDay, newId, parseDayKey, rangeContains, rangeLabel, rangeStart } from './model.mjs';
 import { isUnfinished, locate } from './tasks.mjs';
 
 const validEstimate = value => Number.isInteger(value) && value >= 1 && value <= 12;
@@ -17,7 +17,42 @@ export function decodeDayPlans(raw, day) {
   return rows.length ? rows : null;
 }
 
-export function savePlan(state, now, { day, taskId, block, estimate, previousId }) {
+// A saved estimate reserves part of the block's daily target, even after the task is
+// finished. An archived time range must never consume the budget of its replacement.
+export function blockBudgets(settings, plans = [], editingTaskId = null) {
+  if (!settings.enableBlockMode) return [];
+  const budgets = settings.blockTimeRanges.slice(0, settings.blockCount).map((range, index) => ({
+    index, range: rangeLabel(range), planned: 0, target: settings.blockPomoCount,
+  }));
+  for (const plan of plans) {
+    const budget = budgets[plan.block];
+    if (budget && plan.taskId !== editingTaskId && plan.range === budget.range) budget.planned += plan.estimate;
+  }
+  return budgets;
+}
+
+// Prefer an active range, then the next start before the task-day boundary. Block
+// numbers need not be chronological. Gaps do not make the previous block eligible.
+export function recommendPlanBlock(settings, budgets, estimate, now) {
+  if (!validEstimate(estimate)) return null;
+  const minute = minuteOfDay(now);
+  const boundary = rangeStart(settings.blockTimeRanges[0]);
+  const minutesLeftInDay = 1440 - ((minute - boundary + 1440) % 1440);
+  let best = null;
+  let shortestWait = minutesLeftInDay;
+  for (const { index, planned, target } of budgets) {
+    if (planned + estimate > target) continue;
+    const range = settings.blockTimeRanges[index];
+    const wait = rangeContains(range, minute) ? 0 : (rangeStart(range) - minute + 1440) % 1440;
+    if (wait < shortestWait) {
+      best = index;
+      shortestWait = wait;
+    }
+  }
+  return best;
+}
+
+export function savePlan(state, now, { day, taskId, block, estimate, previousId, preview }) {
   const found = locate(state.topThree, taskId);
   const settings = state.settings;
   if (logicalDayKey(settings, now) !== day || found?.key !== day || !isUnfinished(found.task))
@@ -28,7 +63,17 @@ export function savePlan(state, now, { day, taskId, block, estimate, previousId 
   const plans = state.plans[day] ?? [];
   const existing = plans.find(item => item.taskId === taskId);
   if ((existing?.id ?? null) !== previousId) throw new Error('安排已变化，请重新打开。');
-  const fields = { taskId, title: found.task.title, block, range: rangeLabel(settings.blockTimeRanges[block]), estimate };
+  const range = rangeLabel(settings.blockTimeRanges[block]);
+  if (preview) {
+    const prior = preview.previousPlan;
+    if (existing?.estimate !== prior?.estimate || existing?.block !== prior?.block || existing?.range !== prior?.range)
+      throw new Error('任务的安排已变化，请关闭后重新排期。');
+    if (range !== preview.budget.range) throw new Error('所选时段已变化，请关闭后重新排期。');
+    const budget = blockBudgets(settings, plans, taskId)[block];
+    if (budget.target !== preview.budget.target || budget.planned !== preview.budget.planned)
+      throw new Error('所选时段的预算已变化，请关闭后重新查看。');
+  }
+  const fields = { taskId, title: found.task.title, block, range, estimate };
   if (existing) Object.assign(existing, fields);
   else state.plans[day] = [...plans, { id: newId(), ...fields }];
 }

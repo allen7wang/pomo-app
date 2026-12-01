@@ -180,6 +180,11 @@ button.chart-col[aria-pressed="true"] .bar { background: #2a6046; }
 .stats-grid .panel small { color: var(--muted); }
 .review-date-form { display: flex; align-items: center; flex-wrap: wrap; gap: 8px; margin-bottom: 16px; color: var(--muted); font-size: 13px; }
 .review-date-form input { min-height: 40px; min-width: 0; max-width: 100%; border: 1px solid var(--line); border-radius: 9px; background: var(--panel); color: var(--ink); padding: 7px 10px; }
+.plan-budgets { display: flex; flex-wrap: wrap; gap: 6px; padding: 0; list-style: none; margin: 0 0 10px; }
+.plan-budgets li { padding: 4px 8px; border-radius: 6px; background: var(--mint); font-size: 12px; }
+.budget-preview { display: grid; gap: 6px; padding: 12px; border-radius: 9px; background: var(--mint); font-size: 14px; }
+.budget-preview .text-button { justify-self: start; }
+.plan-budgets .over-budget, .budget-preview .over-budget { color: #80431a; font-weight: 650; }
 .plan-board { margin-bottom: 16px; }
 .plan-meta { display: block; margin-top: 3px; color: var(--muted); font-size: 12px; }
 .review-range { display: inline-flex; gap: 4px; }

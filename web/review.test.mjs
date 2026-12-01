@@ -5,16 +5,24 @@ import test from 'node:test';
 // PARITY_DIR lets the suite run against another checkout of the shared scenarios.
 const parity = process.env.PARITY_DIR ? new URL(`file://${process.env.PARITY_DIR.replace(/\/?$/, '/')}`) : new URL('../parity/', import.meta.url);
 const fixture = JSON.parse(readFileSync(new URL('focus_review.json', parity)));
-process.env.TZ = fixture.zone;
 const { dayKey } = await import('./model.mjs');
 const { decodeState } = await import('./storage.mjs');
 const { chronologicalSessions, duration, earliestDate, focusReview, historySummary, nextPage, pageEnd, pageForDate } = await import('./review.mjs');
 
 // Records go through the same lenient decoder the page uses.
 const records = data => decodeState({ histogram: data.histogram ?? {}, dailyBlocks: data.dailyBlocks ?? {}, blockHistory: data.blockHistory ?? {}, plants: data.plants ?? {} });
-const today = dayKey(new Date(fixture.instant).getTime());
+function fixtureDay(t) {
+  const previous = process.env.TZ;
+  process.env.TZ = fixture.zone;
+  t.after(() => {
+    if (previous === undefined) delete process.env.TZ;
+    else process.env.TZ = previous;
+  });
+  return dayKey(new Date(fixture.instant).getTime());
+}
 
-test('review windows match the native reference dataset byte for byte', () => {
+test('review windows match the native reference dataset byte for byte', t => {
+  const today = fixtureDay(t);
   assert.equal(today, '2024-03-12', '02:00 local is still the same calendar day');
   assert.equal(dayKey(new Date('2024-03-12T06:30:00Z').getTime()), '2024-03-11');
   const data = records(fixture);
@@ -44,7 +52,8 @@ test('review windows match the native reference dataset byte for byte', () => {
   assert.equal(focusReview(90, today, records({})).startKey, '2023-12-14');
 });
 
-test('single-day session details: start order, unknown starts last, completion-day attribution', { skip: !fixture.taskTimeline && 'parity fixture predates 3.2' }, () => {
+test('single-day session details: start order, unknown starts last, completion-day attribution', { skip: !fixture.taskTimeline && 'parity fixture predates 3.2' }, t => {
+  const today = fixtureDay(t);
   const timeline = fixture.taskTimeline;
   const data = records({ histogram: timeline.histogram });
   const review = focusReview(7, today, data);
@@ -81,7 +90,8 @@ test('paging keeps a fixed anchor and returns to the rolling window', () => {
   assert.deepEqual(nextPage({ anchor: '2024-03-12', offset: -1 }, 7, '2024-03-13'), { anchor: '2024-03-12', offset: 0 }, 'after midnight the anchored page does not slide');
 });
 
-test('date jumps find the requested day at range boundaries, including leap day and DST', () => {
+test('date jumps find the requested day at range boundaries, including leap day and DST', t => {
+  const today = fixtureDay(t);
   const earliest = '2023-10-01';
   const data = records(fixture);
   for (const range of [7, 30, 90]) {
