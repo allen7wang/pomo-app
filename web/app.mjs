@@ -17,6 +17,7 @@ import { createSync } from './sync.mjs';
 import { createSounds, soundLabel } from './sound.mjs';
 import catalog from './qishi_presets.json' with { type: 'json' };
 import { createAmbient } from './qishi.mjs';
+import { openIdentitySession } from './identity-session.mjs';
 
 const $ = selector => document.querySelector(selector);
 const icon = name => `<svg class="icon" aria-hidden="true"><use href="#i-${name}"/></svg>`;
@@ -51,6 +52,54 @@ let syncBusy = false;
 let syncMessage = '';
 let writable = true;
 let state;
+const identityMode = document.querySelector('meta[name="identity-app"]')?.content === 'pomo';
+if (identityMode) writable = false;
+let identity = null, identityEnvelope = null, pendingMutations = 0, unconfirmedDraft = null;
+let mutationQueue = Promise.resolve();
+const accountStatus = () => $('#identity-status');
+
+function updateAccountStatus(message) {
+  if (!identityMode) return;
+  accountStatus().textContent = message;
+  $('#identity-acquire').hidden = writable;
+  $('#identity-release').hidden = !writable;
+  $('#identity-export').textContent = unconfirmedDraft ? '导出未确认记录' : '导出完整记录';
+}
+
+function adopt(envelope) {
+  identityEnvelope = envelope;
+  state = structuredClone(envelope.state);
+}
+
+async function refreshIdentity() {
+  try {
+    adopt(await identity.acquire());
+    writable = true;
+    updateAccountStatus(unconfirmedDraft ? '已取得编辑权 · 上次未确认记录可先导出' : '已取得编辑权 · 数据保存在账号');
+    showNotice(null);
+  } catch (error) {
+    writable = false;
+    adopt(await identity.read());
+    updateAccountStatus(error.status === 423 ? '另一页面正在编辑 · 当前只读' : '暂时无法取得编辑权');
+  }
+}
+
+async function acquireEditor() {
+  if (!identity || pendingMutations || identity.externalBusy) return;
+  if (unconfirmedDraft) {updateAccountStatus('请先导出未确认记录。');return;}
+  try {await refreshIdentity();renderData();renderHabitica();syncAudio();}
+  catch {updateAccountStatus('暂时无法连接账号服务，请刷新重试。');}
+}
+
+async function releaseEditor() {
+  if (!identity || pendingMutations || identity.externalBusy || syncBusy || habiticaBusy) {
+    updateAccountStatus('请等保存和同步结束。');return;
+  }
+  if (connection) disconnect();
+  writable = false;
+  try {await identity.release();} catch { /* lease expires automatically */ }
+  updateAccountStatus('已释放编辑权 · 当前只读');
+}
 
 // MARK: Storage
 function showNotice(message) {
@@ -60,6 +109,7 @@ function showNotice(message) {
 }
 
 function reload() {
+  if (identityMode) return {state, writable};
   const loaded = loadState(localStorage);
   if (!loaded.writable) {
     writable = false;
@@ -90,6 +140,46 @@ function announce(message) {
 
 /** Read the latest state, settle expired phases, apply one change and write it back atomically. */
 async function changeState(change, { skipAfterSettle = false } = {}) {
+  if (identityMode) {
+    if(unconfirmedDraft){updateAccountStatus('请先导出上次未确认的记录。');return null;}
+    if (!identity || !writable) {updateAccountStatus('当前页面只读，请先取得编辑权。');return null;}
+    pendingMutations++;
+    const execute = async () => {
+      if (!writable) return null;
+      const active = document.activeElement?.dataset.focusKey;
+      try { adopt(await identity.acquire()); }
+      catch(error) { writable=false;updateAccountStatus('编辑权已失效，请重新取得。');return null; }
+      const now=Date.now();
+      const settled=settleTimer(state,now);
+      let result=null, failure=null;
+      try { if(change && (!settled.changed || !skipAfterSettle)) result=change(state,now)??null; }
+      catch(error){failure=error;}
+      if(settled.changed || (change&&!failure)) {
+        try { adopt(await identity.save(identityEnvelope.revision,state)); }
+        catch(error) {
+          // Never run remote effects if the commit is unconfirmed. Preserve the
+          // canonical server record and require a fresh editing claim.
+          unconfirmedDraft=structuredClone(state);
+          writable=false;
+          try {adopt(await identity.read());}catch{state=structuredClone(identityEnvelope.state);}
+          renderData();syncAudio();updateAccountStatus('保存未确认，请先导出本页修改，再重新取得编辑权；未发送外部操作。');
+          return null;
+        }
+      }
+      renderData();
+      if(active && document.activeElement===document.body) document.querySelector(`[data-focus-key="${CSS.escape(active)}"]`)?.focus({preventScroll:true});
+      syncAudio();
+      runEffects([...settled.effects,...(result?.effects??[])],now);
+      const message=typeof result==='string'?result:result?.message;
+      const toast=[...settled.messages,failure?null:message].filter(Boolean).join(' ');
+      if(toast)announce(toast);
+      if(failure)throw failure;
+      return result;
+    };
+    const job=mutationQueue.then(execute);
+    mutationQueue=job.catch(()=>{});
+    try{return await job;}finally{pendingMutations--;}
+  }
   let outcome;
   const apply = () => {
     const active = document.activeElement?.dataset.focusKey;
@@ -533,6 +623,7 @@ function showDialog(title, fields, submit, handleSubmit, { wide = false } = {}) 
     error.hidden = true;
     try {
       await handleSubmit(new FormData(form));
+      if (identityMode && (!writable || unconfirmedDraft)) throw new Error('记录未确认保存，请检查账号状态。');
       if (dialog.contains(form) && dialog.open) dialog.close();
     } catch (failure) {
       error.textContent = failure.message;
@@ -587,7 +678,7 @@ function settingsDialog() {
       ${checkbox('customSetTask', '使用自定义 Combo Habit', s.customSetTask)}<label>Combo Habit ID<input name="pomodoroSetTaskId" value="${escape(s.pomodoroSetTaskId ?? '')}" spellcheck="false" autocomplete="off"></label>
       ${checkbox('breakExtentionNotify', '短休息结束时发 Habitica 私信', s.breakExtentionNotify)}${checkbox('longBreakNotify', '长休息结束时发 Habitica 私信', s.longBreakNotify)}
       <p class="muted">只对开始该阶段时已在本页连接的账号计分；断开、刷新或换账号后不会补发。默认自动查找或创建 Pomodoro 与 Pomodoro Combo! 习惯。</p></fieldset>
-    <fieldset><legend>关于</legend><p class="muted">专注番茄钟 Web ${appVersion} · 与 macOS / iOS / Android ${appVersion} 使用同一套业务规则。数据保存在当前浏览器。</p>${notifications}</fieldset>`;
+    <fieldset><legend>关于</legend><p class="muted">专注番茄钟 Web ${appVersion} · 与 macOS / iOS / Android ${appVersion} 使用同一套业务规则。${identityMode ? '记录保存在当前登录账号。' : '数据保存在当前浏览器。'}</p>${notifications}</fieldset>`;
   showDialog('设置', fields, '保存', values => changeState(current => {
     const next = { ...current.settings };
     for (const [key, label] of Object.entries(labels)) {
@@ -846,13 +937,15 @@ function connectDialog() {
     const form = dialog.querySelector('form');
     const owner = await ownerKey(user);
     if (!budgets.has(owner)) budgets.set(owner, createBudget());
-    const api = createApi({ user, token, budget: budgets.get(owner) });
+    if(identityMode && !writable)throw new Error('请先取得编辑权。');
+    const api = createApi({ user, token, budget: budgets.get(owner), ...(identityMode ? {fetch:identity.guardedFetch.bind(identity)} : {}) });
     const data = await api.loadAccount();
+    if(identityMode) await identity.link(owner);
     if (!dialog.open || dialog.querySelector('form') !== form) return;
     const current = { owner, api, habits: {} };
     current.sync = createSync({
       api, owner, isActive: () => connection === current,
-      read: () => (writable ? loadState(localStorage).state : state).topThree,
+      read: () => (identityMode ? state : writable ? loadState(localStorage).state : state).topThree,
       write: async edit => {
         let saved = false;
         await changeState(next => { edit(next.topThree); saved = writable; return null; });
@@ -904,6 +997,7 @@ async function runSync() {
 document.addEventListener('click', event => {
   const button = event.target.closest('button');
   if (!button || button.disabled) return;
+  if (identityMode && !identityEnvelope) return;
   const { action } = button.dataset;
   if (button.dataset.break) {
     const owner = connection?.owner ?? null;
@@ -965,7 +1059,7 @@ document.addEventListener('click', event => {
 $('#focus-task').addEventListener('change', event => { selectedTask = event.target.value; });
 window.addEventListener('hashchange', showView);
 window.addEventListener('storage', event => {
-  if (![storageKey, legacyKey, null].includes(event.key) || !writable) return;
+  if (identityMode || ![storageKey, legacyKey, null].includes(event.key) || !writable) return;
   // An older open tab wrote v1: merge its new records once, under the lock.
   if (event.key === legacyKey) return void changeState(() => null);
   reload();
@@ -996,7 +1090,7 @@ function checkBlockReminders(now) {
 
 function tick() {
   const now = Date.now();
-  if (state.timer.running && state.timer.endsAt <= now) {
+  if ((!identityMode || writable) && state.timer.running && state.timer.endsAt <= now) {
     if (!settling) {
       settling = true;
       void changeState().finally(() => { settling = false; });
@@ -1011,7 +1105,35 @@ function tick() {
 
 // MARK: Start
 for (const element of document.querySelectorAll('[data-version]')) element.textContent = `v${appVersion}`;
-$('#hub-return').hidden = !location.pathname.startsWith('/habitica-pomodoro-web/');
+$('#hub-return').hidden = !identityMode && !location.pathname.startsWith('/habitica-pomodoro-web/');
+if(identityMode){
+  $('#hub-return').href='https://hub.openmakers.cn/project-web-hub/';
+  $('#identity-tools').hidden=false;
+  $('.local-label').lastChild.textContent=' 账号工作区';
+  try{
+    identity=await openIdentitySession({context:document.querySelector('meta[name="identity-context"]')?.content,onLock:()=>{connection=null;writable=false;location.replace('/signed-out');}});
+    $('#identity-email').textContent=identity.email;
+    await refreshIdentity();
+  }catch(error){accountStatus().textContent='暂时无法读取账号数据，请重新打开。';throw error;}
+  $('#identity-acquire').addEventListener('click',()=>void acquireEditor());
+  $('#identity-release').addEventListener('click',()=>void releaseEditor());
+  $('#identity-logout').addEventListener('click',async()=>{
+    if(pendingMutations||identity.externalBusy||habiticaBusy||syncBusy){updateAccountStatus('请等保存和同步结束。');return;}
+    if(unconfirmedDraft){updateAccountStatus('请先导出未确认记录，再刷新页面或退出。');return;}
+    if(connection)disconnect();writable=false;try{await identity.logout();}catch{updateAccountStatus('退出未完成，请重试。');}
+  });
+  $('#identity-export').addEventListener('click',()=>{
+    const url=URL.createObjectURL(new Blob([JSON.stringify(unconfirmedDraft??identityEnvelope.state)],{type:'application/json'}));
+    const a=document.createElement('a');a.href=url;a.download='pomo-account-backup-'+dayKey(Date.now())+'.json';a.click();setTimeout(()=>URL.revokeObjectURL(url),1000);
+    if(unconfirmedDraft){unconfirmedDraft=null;updateAccountStatus('已请求导出未确认记录，请确认下载文件。');}
+  });
+  setInterval(async()=>{
+    if(pendingMutations||identity.externalBusy)return;
+    try{if(writable){await identity.acquire();}else{adopt(await identity.read());renderData();syncAudio();}}catch{writable=false;updateAccountStatus('编辑权已失效，请重新取得。');}
+  },30000);
+  window.addEventListener('pagehide',()=>{if(!pendingMutations&&!identity.externalBusy&&!habiticaBusy&&!syncBusy)void identity.release({keepalive:true}).catch(()=>{});});
+  window.addEventListener('beforeunload',e=>{if(pendingMutations||identity.externalBusy||unconfirmedDraft){e.preventDefault();e.returnValue='';}});
+}
 const initial = (() => {
   const loaded = reload();
   writable = loaded.writable;

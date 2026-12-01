@@ -283,3 +283,5 @@ li:last-child > .day-row { border-bottom: 0; }
   .block-task .icon-button { grid-column: 3; }
   .period-nav { flex-wrap: wrap; }
 }
+
+.identity-tools:not([hidden]){display:flex;align-items:center;gap:.55rem;flex-wrap:wrap;margin-bottom:1rem}.identity-tools button{font:inherit;padding:.35rem .65rem;border:1px solid #8b9a85;border-radius:6px;background:white;color:#294334;cursor:pointer}.identity-tools strong{overflow-wrap:anywhere}
