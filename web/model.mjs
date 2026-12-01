@@ -1,6 +1,6 @@
 // Business rules shared with the native apps (Android PomodoroViewModel / Apple PomodoroEngine).
 // Record shapes follow the native JSON files; every function takes `now` so tests can pin time.
-export const appVersion = '3.2.1';
+export const appVersion = '3.3.0';
 
 export const phaseLabels = {
   IDLE: '准备就绪', POMODORO: '专注', BREAK: '短休息', LONG_BREAK: '长休息',
@@ -214,8 +214,12 @@ export function startPomodoro(state, now, { task = null, owner = null } = {}) {
   const focus = task && {
     id: newId(), taskId: task.id, title: task.title, minutes: settings.pomoDurationMins, startedAt: now,
   };
-  if (focus) timer.taskFocus = focus;
-  else delete timer.taskFocus;
+  if (focus) {
+    const day = logicalDayKey(settings, now);
+    const plan = state.plans?.[day]?.find(item => item.taskId === task.id);
+    if (plan) focus.planId = plan.id;
+    timer.taskFocus = focus;
+  } else delete timer.taskFocus;
   timer.focusID = focus ? focus.id : newId();
   return focus ? `开始专注「${task.title}」。` : '专注计时已开始。';
 }

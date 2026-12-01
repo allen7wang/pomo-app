@@ -59,7 +59,7 @@ function reviewDay(key, records) {
     trees: dayBlocks.reduce((sum, block) => sum + block.trees, 0),
     wilted: dayBlocks.reduce((sum, block) => sum + block.wilted, 0),
   };
-  day.hasRecords = day.pomodoros > 0 || day.minutes > 0 || dayBlocks.length > 0 || taskSessions.length > 0;
+  day.hasRecords = day.pomodoros > 0 || day.minutes > 0 || dayBlocks.length > 0 || taskSessions.length > 0 || Boolean(records.plans?.[key]?.length);
   return day;
 }
 
@@ -98,7 +98,7 @@ export function focusReview(range, end, records) {
 }
 
 export function earliestDate(records) {
-  const keys = [...new Set([records.histogram, records.dailyBlocks, records.blockHistory, records.plants].flatMap(Object.keys))].sort();
+  const keys = [...new Set([records.histogram, records.dailyBlocks, records.blockHistory, records.plants, records.plans ?? {}].flatMap(Object.keys))].sort();
   return keys.find(key => parseDayKey(key) && reviewDay(key, records).hasRecords) ?? null;
 }
 

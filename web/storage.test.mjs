@@ -123,7 +123,7 @@ test('unreadable or newer data is never overwritten', () => {
   assert.equal(loadState(shape).writable, false);
   assert.equal(loadState(memoryStorage({ [storageKey]: 'not json' })).writable, false);
   assert.equal(loadState(memoryStorage({ [storageKey]: JSON.stringify({ version: 2, histogram: [] }) })).writable, false);
-  const newer = loadState(memoryStorage({ [storageKey]: JSON.stringify({ version: 3 }) }));
+  const newer = loadState(memoryStorage({ [storageKey]: JSON.stringify({ version: 4 }) }));
   assert.ok(!newer.writable && /更新版本/.test(newer.notice));
   const broken = memoryStorage();
   broken.getItem = () => { throw new Error('SecurityError'); };

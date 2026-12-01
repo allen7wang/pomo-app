@@ -5,9 +5,11 @@ import {
 } from './model.mjs';
 import { defaultCategories, emptyCloudState, freshTopThree } from './tasks.mjs';
 
+import { decodeDayPlans } from './plans.mjs';
+
 export const storageKey = 'habitica-pomodoro-web:v2';
 export const legacyKey = 'habitica-pomodoro-web:v1';
-export const schemaVersion = 2;
+export const schemaVersion = 3; // Same atomic key. Older clients reject the newer version before writing.
 
 const isObject = value => value !== null && typeof value === 'object' && !Array.isArray(value);
 const text = value => typeof value === 'string' ? value : '';
@@ -22,7 +24,7 @@ const dayMap = (raw, decode) => isObject(raw) ? Object.fromEntries(Object.entrie
 export function freshState() {
   return {
     version: schemaVersion, settings: normalizeSettings(), timer: idleTimer(), topThree: freshTopThree(),
-    histogram: {}, dailyBlocks: {}, blockHistory: {}, plants: {}, reminders: { sprint: '' },
+    histogram: {}, plans: {}, dailyBlocks: {}, blockHistory: {}, plants: {}, reminders: { sprint: '' },
   };
 }
 
@@ -31,7 +33,9 @@ export function decodeSession(raw) {
   if (!isObject(raw)) return null;
   const minutes = count(raw.minutes);
   if (!text(raw.id) || !text(raw.taskId) || !text(raw.title) || minutes <= 0) return null;
-  return { id: raw.id, taskId: raw.taskId, title: raw.title, minutes, startedAt: Number.isFinite(raw.startedAt) ? raw.startedAt : 0 };
+  const session = { id: raw.id, taskId: raw.taskId, title: raw.title, minutes, startedAt: Number.isFinite(raw.startedAt) ? raw.startedAt : 0 };
+  if (text(raw.planId)) session.planId = raw.planId;
+  return session;
 }
 
 function decodeDay(raw) {
@@ -130,12 +134,12 @@ function decodeTimer(raw, settings) {
 
 /** Top-level parts must have the right type; a malformed entry inside a part is dropped. */
 export function decodeState(raw) {
-  const parts = ['settings', 'timer', 'topThree', 'histogram', 'dailyBlocks', 'blockHistory', 'plants', 'reminders'];
+  const parts = ['settings', 'timer', 'topThree', 'histogram', 'dailyBlocks', 'blockHistory', 'plants', 'reminders', 'plans'];
   if (!isObject(raw) || parts.some(part => raw[part] !== undefined && !isObject(raw[part]))) throw new Error('Invalid stored state');
   const settings = normalizeSettings(raw.settings);
   const state = {
     version: schemaVersion, settings, timer: decodeTimer(raw.timer, settings), topThree: decodeTopThree(raw.topThree),
-    histogram: dayMap(raw.histogram, decodeDay), dailyBlocks: dayMap(raw.dailyBlocks, decodeDaily),
+    plans: dayMap(raw.plans, decodeDayPlans), histogram: dayMap(raw.histogram, decodeDay), dailyBlocks: dayMap(raw.dailyBlocks, decodeDaily),
     blockHistory: dayMap(raw.blockHistory, decodeBlockEntries), plants: dayMap(raw.plants, decodePlants),
     reminders: { sprint: text(raw.reminders?.sprint) },
   };

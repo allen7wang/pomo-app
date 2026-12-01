@@ -11,6 +11,7 @@ import {
 import {
   chronologicalSessions, duration, earliestDate, focusReview, historySummary, nextPage, pageEnd, pageForDate, reviewRanges, summarizeTasks,
 } from './review.mjs';
+import { planResults, removePlan, savePlan } from './plans.mjs';
 import { legacyKey, loadState, saveState, storageKey } from './storage.mjs';
 import { createApi, createBudget, isValidUserId, ownerKey, roleFigures } from './habitica.mjs';
 import { createSync } from './sync.mjs';
@@ -308,7 +309,7 @@ function locateTodayTask(current, now, id) {
   return found && found.key === day && isUnfinished(found.task) ? found.task : null;
 }
 
-function startTaskFocus(id) {
+function startTaskFocus(id, planId) {
   const owner = connection?.owner ?? null;
   sounds.unlock();
   if (state.timer.phase === 'POMODORO') return announce('请先结束正在进行或暂停的番茄，再开始另一项任务。');
@@ -317,6 +318,9 @@ function startTaskFocus(id) {
     if (current.timer.phase === 'POMODORO') return '请先结束正在进行或暂停的番茄。';
     const task = locateTodayTask(current, now, id);
     if (!task) return '这个任务已完成、已转移或不属于今天。';
+    const day = logicalDayKey(current.settings, now);
+    if (planId && !current.plans[day]?.some(row => row.id === planId && row.taskId === id))
+      return '安排已变化，请重新选择。';
     return startPomodoro(current, now, { task, owner });
   }).then(() => { if (state.timer.taskFocus?.taskId === id) location.hash = '#focus'; });
 }
@@ -332,10 +336,13 @@ function taskRow(task, key, category, place, { editable = false, focusable = fal
   const check = `<button class="task-check" type="button" data-action="check" ${attrs} data-focus-key="${place}-${escape(task.id)}" aria-label="${name}" aria-pressed="${task.isCompleted}">${task.isCompleted ? icon('check') : ''}</button>`;
   const focus = focusable && isUnfinished(task)
     ? `<button class="icon-button" type="button" data-action="focus" ${attrs} aria-label="专注「${name}」" ${state.timer.phase === 'POMODORO' ? 'disabled' : ''}>${icon('play')}</button>` : '';
+  const plan = state.plans[key]?.find(row => row.taskId === task.id);
+  const arrange = editable && isUnfinished(task) && state.settings.enableBlockMode
+    ? `<button class="text-button" type="button" data-action="plan-edit" ${attrs} aria-label="安排「${name}」的时间块">${plan ? `B${plan.block + 1}` : '排期'}</button>` : '';
   const actions = editable ? `<button class="icon-button" type="button" data-action="edit" ${attrs} aria-label="编辑 ${name}">${icon('edit')}</button>
     <button class="icon-button" type="button" data-action="delete" ${attrs} aria-label="删除 ${name}">${icon('trash')}</button>` : '';
   const badge = pending && task.syncPending ? '<small class="sync-tag">待同步</small>' : '';
-  return `<li class="task-row${task.isCompleted ? ' done' : ''}">${check}<span class="task-name">${name}${badge}</span>${focus}${actions}</li>`;
+  return `<li class="task-row${task.isCompleted ? ' done' : ''}">${check}<span class="task-name">${name}${badge}</span>${arrange}${focus}${actions}</li>`;
 }
 
 function plantRail(key, index, target) {
@@ -346,7 +353,19 @@ function plantRail(key, index, target) {
   return `${slots}<span class="tree${trees ? ' grown' : ''}" title="一组完成种下的树">${icon('tree')}${trees > 1 ? `<b>×${trees}</b>` : ''}</span>`;
 }
 
-function renderFocus(now, day, today) {
+function planRows(plans, day, { interactive = false, removable = false } = {}) {
+  return plans.map(plan => {
+    const found = interactive && locate(state.topThree, plan.taskId);
+    const active = found && found.key === day && isUnfinished(found.task);
+    const title = escape(found && found.key === day ? found.task.title : plan.title);
+    const attrs = `data-id="${escape(plan.taskId)}" data-plan="${escape(plan.id)}" data-key="${day}"`;
+    const start = active ? `<button class="text-button" type="button" data-action="plan-start" ${attrs} ${state.timer.phase === 'POMODORO' ? 'disabled' : ''}>专注</button>` : '';
+    const remove = removable ? `<button class="icon-button" type="button" data-action="plan-remove" ${attrs} aria-label="移除「${title}」的安排">${icon('close')}</button>` : '';
+    return `<li class="task-row"><span class="task-name"><strong>${title}</strong><small class="plan-meta">B${plan.block + 1} · ${escape(plan.range)} · 预计 ${plan.estimate} / 实际 ${plan.actual} 个番茄 · ${plan.minutes} 分钟</small></span>${start}${remove}</li>`;
+  }).join('');
+}
+
+function renderFocus(now, day, today, plans) {
   const totals = todayTotals(state, now);
   $('#daily-total').innerHTML = `${icon('sprout')} 今日 ${totals.pomodoros} 个番茄 · ${totals.minutes} 分钟`;
   const store = state.topThree;
@@ -366,9 +385,11 @@ function renderFocus(now, day, today) {
     const range = settings.blockTimeRanges[index];
     const count = state.dailyBlocks[today]?.blockProgress?.[index] ?? 0;
     const tasks = settings.blockTasks[index] ?? [];
+    const scheduled = plans.filter(plan => plan.block === index);
     $('#current-block').innerHTML = `<div class="panel-heading"><div><p class="eyebrow">TIME BLOCK</p><h2>当前时间块</h2></div><div class="integration-actions"><button class="text-button" type="button" data-action="block" data-index="${index}">${icon('edit')} 编辑</button><button class="text-button" type="button" data-action="reset-block">${icon('reset')} 重置</button></div></div>
       <div class="block-label"><span class="block-number">B${index + 1}</span><div class="block-info"><strong>${escape(settings.blockGoals[index] || '为这段时间定个目标')}</strong><small>${rangeLabel(range)}${tasks.length ? ` · ${tasks.filter(task => task.isCompleted).length}/${tasks.length} 项块任务` : ''}</small></div><span class="block-count">${count} / ${settings.blockPomoCount}</span></div>
-      <div class="plant-rail" aria-label="B${index + 1} 今日种植">${plantRail(today, index, settings.blockPomoCount)}</div>`;
+      <div class="plant-rail" aria-label="B${index + 1} 今日种植">${plantRail(today, index, settings.blockPomoCount)}</div>
+      ${scheduled.length ? `<h3 class="section-title">本块安排</h3><ul class="task-list">${planRows(scheduled, day, { interactive: true })}</ul>` : ''}`;
     const rows = Array.from({ length: settings.blockCount }, (_, block) => {
       const done = state.dailyBlocks[today]?.blockProgress?.[block] ?? 0;
       return `<li><button type="button" class="garden-row" data-action="block" data-index="${block}"${block === index ? ' aria-current="true"' : ''}>
@@ -397,7 +418,7 @@ function chart(days, selected) {
   return `<div class="chart" data-range="${days.length}" ${selected === null ? 'role="list" aria-label="每日专注分钟数"' : 'role="group" aria-label="专注趋势，点选日期查看当日明细"'}>${columns}</div>`;
 }
 
-function renderTasks(day) {
+function renderTasks(day, plans) {
   const store = state.topThree;
   const connected = Boolean(connection);
   const yesterday = addDays(day, -1);
@@ -425,7 +446,9 @@ function renderTasks(day) {
   $('#task-actions').innerHTML = `${connected ? `<button class="button button-quiet" type="button" data-action="sync" ${syncBusy ? 'disabled' : ''}>${icon('sync')} ${syncBusy ? '同步中…' : '同步 Habitica'}</button>` : ''}<button class="button button-primary" type="button" data-action="add" data-category="0">${icon('plus')} 添加任务</button>`;
   const syncNotice = connected && (pending || syncMessage)
     ? `<p class="notice sync-notice" role="status">${pending ? `本机有 ${pending} 项修改待同步到 Habitica。` : ''}${escape(syncMessage)}</p>` : '';
-  $('#task-board').innerHTML = `${syncNotice}<div class="category-grid">${categoryPanels}</div>
+  const planBoard = plans.length ? `<article class="panel plan-board"><div class="panel-heading"><h2>今日时间块安排</h2><span class="badge">任务日 ${day}</span></div>
+    <ul class="task-list">${planRows(plans, day, { interactive: true, removable: true })}</ul></article>` : '';
+  $('#task-board').innerHTML = `${syncNotice}${planBoard}<div class="category-grid">${categoryPanels}</div>
     <article class="panel later-panel"><div class="panel-heading"><h2>昨天 · ${yesterday}</h2><span class="badge">只读</span></div>
       ${yesterdayGroups ? `<ul class="task-list">${yesterdayGroups}</ul>` : empty('昨天没有任务', '昨天的任务会在这里只读显示。')}</article>
     <article class="panel later-panel"><div class="panel-heading"><h2>未完成任务</h2><span class="badge">${older.length} 件</span></div>
@@ -473,8 +496,13 @@ function renderReview(today) {
   const summary = historySummary(state.histogram);
   const ranges = reviewRanges.map(value => `<button class="button button-quiet" type="button" data-action="range" data-range="${value}" data-focus-key="range-${value}" aria-pressed="${value === review.range}">${value} 天</button>`).join('');
   const recorded = report.days.filter(item => item.hasRecords).reverse();
+  const plans = day ? planResults(state, day.key) : [];
+  const planReview = plans.length ? `<section class="plan-review"><h3 class="section-title">时间块计划与实际</h3>
+    <p class="muted">任务日 ${day.key} · 预计 ${plans.reduce((sum, row) => sum + row.estimate, 0)} / 实际 ${plans.reduce((sum, row) => sum + row.actual, 0)} 个番茄</p>
+    <ul class="task-list">${planRows(plans, day.key)}</ul></section>` : '';
   const detail = day ? `<article class="panel later-panel" id="review-day" tabindex="-1" aria-labelledby="review-day-title"><div class="panel-heading"><h2 id="review-day-title">当日明细</h2><span class="badge">${day.key} ${weekdayOf(day.key)}</span></div>
       ${day.hasRecords ? `<div class="metric-row">${metric(duration(day.minutes), '专注时长')}${metric(day.pomodoros, '完成番茄')}${metric(day.completedBlocks, '达标时间块')}</div>
+      ${planReview}
       ${day.taskSessions.length ? `<h3 class="section-title">任务用时</h3>${taskBreakdown(summarizeTasks(day.taskSessions), day.pomodoros, review.dayTasks, 'day-tasks')}${sessionDetails(day)}` : ''}
       <h3 class="section-title">时间块</h3>${day.blocks.length ? `<ul class="task-list">${day.blocks.map(block => `<li class="task-row"><span class="block-number small">B${block.index + 1}</span><span class="task-name">${escape(block.goal ?? '')}</span><span class="badge">${block.completedPomodoros} 个番茄${block.isCompleted ? ' · 曾达标' : ''}</span></li>`).join('')}</ul>` : '<p class="muted">当天没有时间块记录</p>'}
       <h3 class="section-title">种植</h3>${day.shrubs || day.trees || day.wilted ? `<div class="metric-row">${metric(day.shrubs, '灌木')}${metric(day.trees, '树')}${metric(day.wilted, '枯萎')}</div>` : '<p class="muted">当天没有种植记录</p>'}`
@@ -501,8 +529,9 @@ function renderData() {
   $('#current-date').textContent = dateFormatter.format(now);
   lastTimer = '';
   renderTimer(now);
-  renderFocus(now, day, today);
-  renderTasks(day);
+  const plans = planResults(state, day);
+  renderFocus(now, day, today, plans);
+  renderTasks(day, plans);
   renderReview(today);
   for (const bar of document.querySelectorAll('.bar')) bar.style.height = `${bar.dataset.height}%`;
 }
@@ -624,6 +653,24 @@ function previewSound(kind) {
   const name = value(`${kind}Sound`);
   if (name === 'None') return announce('未选择声音。');
   sounds.play(name, Number(value(`${kind}SoundVolume`)), 8000);
+}
+
+function planDialog({ key: day, id: taskId }) {
+  const found = locate(state.topThree, taskId);
+  if (found?.key !== day || !isUnfinished(found.task)) return announce('请重新选择今天的未完成任务。');
+  const plan = state.plans[day]?.find(row => row.taskId === taskId);
+  const settings = state.settings;
+  const selected = plan && plan.block < settings.blockCount ? plan.block : blockIndexAt(settings, Date.now());
+  const options = settings.blockTimeRanges.slice(0, settings.blockCount).map((range, i) =>
+    `<option value="${i}" ${i === selected ? 'selected' : ''}>B${i + 1} · ${rangeLabel(range)} ${escape(settings.blockGoals[i])}</option>`).join('');
+  showDialog('安排时间块', `<p>${escape(found.task.title)} · ${day}</p>
+    <label>计划时段<select name="block">${options}</select></label>
+    <label>预计番茄数<input name="estimate" type="number" min="1" max="12" step="1" required value="${plan?.estimate ?? 1}"></label>`,
+  '保存安排', values => changeState((current, now) => {
+    if (!writable) throw new Error('浏览器存储不可写，暂时无法保存安排。');
+    savePlan(current, now, { day, taskId, previousId: plan?.id ?? null, block: Number(values.get('block')), estimate: Number(values.get('estimate')) });
+    return '已保存时间块安排。';
+  }));
 }
 
 function taskDialog(category, existing) {
@@ -920,6 +967,13 @@ document.addEventListener('click', event => {
       return changeState(current => { current.settings.sound = !current.settings.sound; });
     case 'add': return taskDialog(Number(button.dataset.category) || 0);
     case 'check': case 'edit': case 'delete': case 'delete-unfinished': case 'carry': case 'focus': return changeTask(action, button.dataset);
+    case 'plan-edit': return planDialog(button.dataset);
+    case 'plan-start': return startTaskFocus(button.dataset.id, button.dataset.plan);
+    case 'plan-remove': return confirm('移除时间块安排', '已完成的番茄仍保留在任务用时和专注明细中。', '移除安排', () =>
+      changeState((current, now) => {
+        removePlan(current, now, button.dataset.key, button.dataset.plan);
+        return '已移除安排。';
+      }));
     case 'rename': return renameDialog(Number(button.dataset.category));
     case 'block': return blockDialog(Number(button.dataset.index));
     case 'block-task-add': case 'block-task-toggle': case 'block-task-save': case 'block-task-delete': return blockTaskAction(action, button);
