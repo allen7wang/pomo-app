@@ -220,6 +220,9 @@ li:last-child > .day-row { border-bottom: 0; }
 .form label { display: grid; gap: 5px; color: var(--muted); font-size: 13px; }
 .form input, .form select { min-width: 0; min-height: 41px; width: 100%; border: 1px solid #d5dfd1; border-radius: 8px; background: #fff; color: var(--ink); padding: 8px 10px; }
 .form-grid { display: grid; gap: 11px; grid-template-columns: repeat(2, minmax(0, 1fr)); }
+.template-ranges { display: grid; grid-template-columns: repeat(auto-fit, minmax(145px, 1fr)); gap: 6px; padding: 0; list-style: none; }
+.template-ranges li { display: flex; align-items: center; gap: 9px; padding: 7px 10px; background: var(--mint); border-radius: 7px; font: 13px var(--mono); }
+.template-ranges span { font-weight: 700; color: var(--green); }
 .form .inline-field { display: flex; align-items: center; }
 .form input[type="checkbox"] { min-height: auto; width: 17px; height: 17px; accent-color: var(--green); }
 .form-actions { display: flex; align-items: center; justify-content: end; gap: 8px; }

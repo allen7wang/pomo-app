@@ -11,6 +11,7 @@ import {
 import {
   chronologicalSessions, duration, earliestDate, focusReview, historySummary, nextPage, pageEnd, pageForDate, reviewRanges, summarizeTasks,
 } from './review.mjs';
+import { applyBlockTemplate, blockTemplates, templateRanges } from './block-templates.mjs';
 import { planResults, removePlan, savePlan } from './plans.mjs';
 import { legacyKey, loadState, saveState, storageKey } from './storage.mjs';
 import { createApi, createBudget, isValidUserId, ownerKey, roleFigures } from './habitica.mjs';
@@ -90,19 +91,27 @@ function announce(message) {
 }
 
 /** Read the latest state, settle expired phases, apply one change and write it back atomically. */
-async function changeState(change, { skipAfterSettle = false } = {}) {
+async function changeState(change, { skipAfterSettle = false, requireSave = false } = {}) {
   let outcome;
   const apply = () => {
     const active = document.activeElement?.dataset.focusKey;
     if (writable) reload();
     const now = Date.now();
     const settled = settleTimer(state, now);
+    const beforeChange = requireSave && writable ? structuredClone(state) : null;
     let result = null;
     let failure = null;
     try {
+      if (requireSave && !writable) throw new Error('浏览器存储不可写，无法保存。');
       if (change && (!settled.changed || !skipAfterSettle)) result = change(state, now) ?? null;
     } catch (error) { failure = error; }
-    if (settled.changed || (change && !failure)) persist();
+    if (settled.changed || (change && !failure)) {
+      if (!persist() && beforeChange) {
+        state = beforeChange;
+        failure = new Error('浏览器未能保存改动。请检查可用存储，刷新后再试。');
+        result = null;
+      }
+    }
     renderData();
     if (active && document.activeElement === document.body) {
       document.querySelector(`[data-focus-key="${CSS.escape(active)}"]`)?.focus({ preventScroll: true });
@@ -358,10 +367,12 @@ function planRows(plans, day, { interactive = false, removable = false } = {}) {
     const found = interactive && locate(state.topThree, plan.taskId);
     const active = found && found.key === day && isUnfinished(found.task);
     const title = escape(found && found.key === day ? found.task.title : plan.title);
+    const oldRange = interactive && (plan.block >= state.settings.blockCount ||
+      rangeLabel(state.settings.blockTimeRanges[plan.block]) !== plan.range);
     const attrs = `data-id="${escape(plan.taskId)}" data-plan="${escape(plan.id)}" data-key="${day}"`;
     const start = active ? `<button class="text-button" type="button" data-action="plan-start" ${attrs} ${state.timer.phase === 'POMODORO' ? 'disabled' : ''}>专注</button>` : '';
     const remove = removable ? `<button class="icon-button" type="button" data-action="plan-remove" ${attrs} aria-label="移除「${title}」的安排">${icon('close')}</button>` : '';
-    return `<li class="task-row"><span class="task-name"><strong>${title}</strong><small class="plan-meta">B${plan.block + 1} · ${escape(plan.range)} · 预计 ${plan.estimate} / 实际 ${plan.actual} 个番茄 · ${plan.minutes} 分钟</small></span>${start}${remove}</li>`;
+    return `<li class="task-row"><span class="task-name"><strong>${title}</strong><small class="plan-meta">B${plan.block + 1} · ${escape(plan.range)} · 预计 ${plan.estimate} / 实际 ${plan.actual} 个番茄 · ${plan.minutes} 分钟${oldRange ? ' · 时段已调整，可重新排期' : ''}</small></span>${start}${remove}</li>`;
   }).join('');
 }
 
@@ -376,16 +387,17 @@ function renderFocus(now, day, today, plans) {
     ${preview.length ? `<ul class="task-list">${preview.map(item => taskRow(item.task, day, item.category, 'preview', { focusable: true })).join('')}</ul>` : taskCopy}
     <button class="text-button add-line" type="button" data-action="add" data-category="0">${icon('plus')} 添加任务</button>`;
   const settings = state.settings;
+  const templateButton = `<button class="text-button" type="button" data-action="block-template" ${writable ? '' : 'disabled'}>${icon('grid')} 时间块模板</button>`;
   if (!settings.enableBlockMode) {
     $('#current-block').innerHTML = `<div class="panel-heading"><div><p class="eyebrow">TIME BLOCK</p><h2>时间块未开启</h2></div></div>
-      <p class="panel-copy">开启后按时段记录番茄、达标和种植。</p><button class="text-button add-line" type="button" data-action="settings">${icon('settings')} 在设置中开启</button>`;
+      <p class="panel-copy">开启后按时段记录番茄、达标和种植。</p><button class="text-button add-line" type="button" data-action="settings">${icon('settings')} 在设置中开启</button> ${templateButton}`;
     $('#block-garden').hidden = true;
   } else {
     const index = blockIndexAt(settings, now);
     const range = settings.blockTimeRanges[index];
     const count = state.dailyBlocks[today]?.blockProgress?.[index] ?? 0;
     const tasks = settings.blockTasks[index] ?? [];
-    const scheduled = plans.filter(plan => plan.block === index);
+    const scheduled = plans.filter(plan => plan.block === index && plan.range === rangeLabel(range));
     $('#current-block').innerHTML = `<div class="panel-heading"><div><p class="eyebrow">TIME BLOCK</p><h2>当前时间块</h2></div><div class="integration-actions"><button class="text-button" type="button" data-action="block" data-index="${index}">${icon('edit')} 编辑</button><button class="text-button" type="button" data-action="reset-block">${icon('reset')} 重置</button></div></div>
       <div class="block-label"><span class="block-number">B${index + 1}</span><div class="block-info"><strong>${escape(settings.blockGoals[index] || '为这段时间定个目标')}</strong><small>${rangeLabel(range)}${tasks.length ? ` · ${tasks.filter(task => task.isCompleted).length}/${tasks.length} 项块任务` : ''}</small></div><span class="block-count">${count} / ${settings.blockPomoCount}</span></div>
       <div class="plant-rail" aria-label="B${index + 1} 今日种植">${plantRail(today, index, settings.blockPomoCount)}</div>
@@ -397,7 +409,7 @@ function renderFocus(now, day, today, plans) {
         <span class="plant-rail" aria-hidden="true">${plantRail(today, block, settings.blockPomoCount)}</span><span class="block-count">${done} / ${settings.blockPomoCount}</span></button></li>`;
     }).join('');
     $('#block-garden').hidden = false;
-    $('#block-garden').innerHTML = `<div class="panel-heading"><div><p class="eyebrow">GARDEN</p><h2>时间块 · 种植</h2></div><span class="muted">完成种灌木 · 放弃或跳过枯萎 · 一组完成种树</span></div><ul class="garden-list">${rows}</ul>`;
+    $('#block-garden').innerHTML = `<div class="panel-heading"><div><p class="eyebrow">GARDEN</p><h2>时间块 · 种植</h2></div>${templateButton}</div><p class="muted">完成种灌木 · 放弃或跳过枯萎 · 一组完成种树</p><ul class="garden-list">${rows}</ul>`;
   }
   $('#week-preview').innerHTML = `<div class="panel-heading"><div><p class="eyebrow">LAST 7 DAYS</p><h2>最近七天</h2></div><a class="text-button" href="#review">查看复盘 ${icon('arrow')}</a></div>${chart(focusReview(7, today, state).days, null)}`;
   picker(day);
@@ -590,6 +602,31 @@ const numberField = (name, label, value) => `<label>${label}<input type="number"
 const soundSelect = (name, value, options) => `<select name="${name}">${options.map(option => `<option value="${escape(option)}" ${option === value ? 'selected' : ''}>${escape(soundLabel(option))}</option>`).join('')}</select>`;
 const volume = (name, value) => `<input type="range" name="${name}" min="0" max="1" step="0.05" value="${value}" aria-label="音量">`;
 
+function blockTemplateDialog() {
+  const original = state.settings;
+  const presets = blockTemplates.map(template => ({ ...template, ranges: templateRanges(template.id, original) }));
+  const selected = presets.find(({ ranges }) => ranges.length === original.blockCount &&
+    ranges.every((range, i) => rangeLabel(range) === rangeLabel(original.blockTimeRanges[i]))) ?? presets[0];
+  const preview = ranges => ranges.map((range, i) =>
+    `<li><span>B${i + 1}</span> ${rangeLabel(range)}</li>`).join('');
+  const options = presets.map(({ id, name, ranges }) =>
+    `<option value="${id}" ${id === selected.id ? 'selected' : ''}>${name} · ${ranges.length} 块</option>`).join('');
+  const fields = `<label>选择模板<select name="template">${options}</select></label>
+    <fieldset><legend>时段预览</legend><ol class="template-ranges" aria-live="polite">${preview(selected.ranges)}</ol></fieldset>
+    <p class="muted">每天从 ${rangeLabel(original.blockTimeRanges[0]).slice(0, 5)} 开始。应用后替换时段，目标、块任务和进度按块编号保留。超出模板块数的内容可在增加块数后查看。</p>
+    <p class="muted">已排期任务保留原时段，可在「每日任务」重新排期。</p>`;
+  showDialog('时间块模板', fields, original.enableBlockMode ? '应用模板' : '应用并开启时间块', values =>
+    changeState(current => {
+      current.settings = applyBlockTemplate(current.settings, values.get('template'), original);
+      return '已应用时间块模板。';
+    }, { requireSave: true }));
+  const select = dialog.querySelector('[name="template"]');
+  select.addEventListener('change', () => {
+    dialog.querySelector('.template-ranges').innerHTML = preview(presets[select.selectedIndex].ranges);
+  });
+  select.focus();
+}
+
 function settingsDialog() {
   const s = state.settings;
   const labels = {
@@ -620,7 +657,7 @@ function settingsDialog() {
       ${checkbox('customSetTask', '使用自定义 Combo Habit', s.customSetTask)}<label>Combo Habit ID<input name="pomodoroSetTaskId" value="${escape(s.pomodoroSetTaskId ?? '')}" spellcheck="false" autocomplete="off"></label>
       ${checkbox('breakExtentionNotify', '短休息结束时发 Habitica 私信', s.breakExtentionNotify)}${checkbox('longBreakNotify', '长休息结束时发 Habitica 私信', s.longBreakNotify)}
       <p class="muted">只对开始该阶段时已在本页连接的账号计分；断开、刷新或换账号后不会补发。默认自动查找或创建 Pomodoro 与 Pomodoro Combo! 习惯。</p></fieldset>
-    <fieldset><legend>关于</legend><p class="muted">专注番茄钟 Web ${appVersion} · 与 macOS / iOS / Android ${appVersion} 使用同一套业务规则。数据保存在当前浏览器。</p>${notifications}</fieldset>`;
+    <fieldset><legend>关于</legend><p class="muted">专注番茄钟 Web ${appVersion} · 计时与统计规则沿用原生版 3.2.0。数据保存在当前浏览器。</p>${notifications}</fieldset>`;
   showDialog('设置', fields, '保存', values => changeState(current => {
     const next = { ...current.settings };
     for (const [key, label] of Object.entries(labels)) {
@@ -636,6 +673,11 @@ function settingsDialog() {
     for (const key of ['pomoEndSoundVolume', 'breakEndSoundVolume', 'ambientSoundVolume']) next[key] = Number(values.get(key));
     if (next.customPomodoroTask && !/^[\w-]+$/.test(next.pomodoroTaskId.trim())) throw new Error('请填写有效的自定义番茄 Habit ID。');
     if (next.customSetTask && !/^[\w-]+$/.test(next.pomodoroSetTaskId.trim())) throw new Error('请填写有效的自定义 Combo Habit ID。');
+    // A template may have been applied while this settings form stayed open.
+    if (next.blockCount === s.blockCount) next.blockCount = current.settings.blockCount;
+    else if (current.settings.blockCount !== s.blockCount && current.settings.blockCount !== next.blockCount)
+      throw new Error('时间块数量已变化，请关闭后重新编辑。');
+    if (next.enableBlockMode === s.enableBlockMode) next.enableBlockMode = current.settings.enableBlockMode;
     current.settings = normalizeSettings(next);
     return '已保存设置。';
   }), { wide: true });
@@ -668,7 +710,11 @@ function planDialog({ key: day, id: taskId }) {
     <label>预计番茄数<input name="estimate" type="number" min="1" max="12" step="1" required value="${plan?.estimate ?? 1}"></label>`,
   '保存安排', values => changeState((current, now) => {
     if (!writable) throw new Error('浏览器存储不可写，暂时无法保存安排。');
-    savePlan(current, now, { day, taskId, previousId: plan?.id ?? null, block: Number(values.get('block')), estimate: Number(values.get('estimate')) });
+    const block = Number(values.get('block'));
+    if (block >= current.settings.blockCount || !current.settings.blockTimeRanges[block] ||
+        rangeLabel(current.settings.blockTimeRanges[block]) !== rangeLabel(settings.blockTimeRanges[block]))
+      throw new Error('所选时段已变化，请关闭后重新排期。');
+    savePlan(current, now, { day, taskId, previousId: plan?.id ?? null, block, estimate: Number(values.get('estimate')) });
     return '已保存时间块安排。';
   }));
 }
@@ -725,6 +771,8 @@ function blockDialog(index) {
     const start = parse(values.get('start'));
     const end = parse(values.get('end'));
     if (!start || !end) throw new Error('请输入有效的开始和结束时间。');
+    if (index >= current.settings.blockCount || rangeLabel(current.settings.blockTimeRanges[index]) !== rangeLabel(range))
+      throw new Error('时间块已变化，请关闭后重新编辑。');
     const next = structuredClone(current.settings);
     next.blockTimeRanges[index] = { startHour: Number(start[1]), startMinute: Number(start[2]), endHour: Number(end[1]), endMinute: Number(end[2]) };
     next.blockGoals[index] = String(values.get('goal')).trim();
@@ -975,6 +1023,7 @@ document.addEventListener('click', event => {
         return '已移除安排。';
       }));
     case 'rename': return renameDialog(Number(button.dataset.category));
+    case 'block-template': return blockTemplateDialog();
     case 'block': return blockDialog(Number(button.dataset.index));
     case 'block-task-add': case 'block-task-toggle': case 'block-task-save': case 'block-task-delete': return blockTaskAction(action, button);
     case 'reset-block': return confirm('重置当前块计数', '只把当前时间块今天的番茄数清零；已有植物和达标奖励记录保留，不会重复奖励，也不会删除其他块或任务。', '重置', () => changeState((current, now) => resetCurrentBlock(current, now)));

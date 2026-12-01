@@ -13,7 +13,7 @@
 | macOS / 三端概览 | [HabiticaPomodoro/README.md](HabiticaPomodoro/README.md) |
 | iOS / iCloud Drive 授权与重签 | [HabiticaPomodoro/iOS/README.md](HabiticaPomodoro/iOS/README.md) |
 | Android | [HabiticaPomodoroAndroid/README.md](HabiticaPomodoroAndroid/README.md) |
-| Web · 每日任务排期与复盘 | [本地运行与 3.3.0 变更记录](web/README.md) |
+| Web · 时间块模板、每日任务排期与复盘 | [本地运行与 3.4.0 变更记录](web/README.md) |
 | 业务规则、历次验证与待验收项 | [FEATURE_PARITY.md](HabiticaPomodoro/FEATURE_PARITY.md) |
 | Apple 离线回归 | [Apple fixtures](HabiticaPomodoro/fixtures/README.md) |
 | Android 离线回归 | [Android fixtures](HabiticaPomodoroAndroid/fixtures/README.md) |
