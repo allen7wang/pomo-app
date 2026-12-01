@@ -9,7 +9,7 @@ import {
   moveTaskToToday, pendingCount, removeTask, renameCategory, setTaskTitle, toggleTask, unfinishedTasks,
 } from './tasks.mjs';
 import {
-  chronologicalSessions, duration, earliestDate, focusReview, historySummary, nextPage, pageEnd, reviewRanges, summarizeTasks,
+  chronologicalSessions, duration, earliestDate, focusReview, historySummary, nextPage, pageEnd, pageForDate, reviewRanges, summarizeTasks,
 } from './review.mjs';
 import { legacyKey, loadState, saveState, storageKey } from './storage.mjs';
 import { createApi, createBudget, isValidUserId, ownerKey, roleFigures } from './habitica.mjs';
@@ -465,11 +465,15 @@ function renderReview(today) {
   const report = focusReview(review.range, end, state);
   const earliest = earliestDate(state);
   const canPageBack = Boolean(earliest && earliest < report.startKey);
-  const day = report.hasRecords ? report.selectedDay(review.day) : null;
+  const day = report.hasRecords || review.day ? report.selectedDay(review.day) : null;
+  const dateInput = $('#review-date');
+  dateInput.min = earliest && earliest <= today ? earliest : today;
+  dateInput.max = today;
+  if (!dateInput.value && document.activeElement !== dateInput) dateInput.value = today;
   const summary = historySummary(state.histogram);
   const ranges = reviewRanges.map(value => `<button class="button button-quiet" type="button" data-action="range" data-range="${value}" data-focus-key="range-${value}" aria-pressed="${value === review.range}">${value} 天</button>`).join('');
   const recorded = report.days.filter(item => item.hasRecords).reverse();
-  const detail = day ? `<article class="panel later-panel" id="review-day"><div class="panel-heading"><h2>当日明细</h2><span class="badge">${day.key} ${weekdayOf(day.key)}</span></div>
+  const detail = day ? `<article class="panel later-panel" id="review-day" tabindex="-1" aria-labelledby="review-day-title"><div class="panel-heading"><h2 id="review-day-title">当日明细</h2><span class="badge">${day.key} ${weekdayOf(day.key)}</span></div>
       ${day.hasRecords ? `<div class="metric-row">${metric(duration(day.minutes), '专注时长')}${metric(day.pomodoros, '完成番茄')}${metric(day.completedBlocks, '达标时间块')}</div>
       ${day.taskSessions.length ? `<h3 class="section-title">任务用时</h3>${taskBreakdown(summarizeTasks(day.taskSessions), day.pomodoros, review.dayTasks, 'day-tasks')}${sessionDetails(day)}` : ''}
       <h3 class="section-title">时间块</h3>${day.blocks.length ? `<ul class="task-list">${day.blocks.map(block => `<li class="task-row"><span class="block-number small">B${block.index + 1}</span><span class="task-name">${escape(block.goal ?? '')}</span><span class="badge">${block.completedPomodoros} 个番茄${block.isCompleted ? ' · 曾达标' : ''}</span></li>`).join('')}</ul>` : '<p class="muted">当天没有时间块记录</p>'}
@@ -960,6 +964,20 @@ document.addEventListener('click', event => {
     case 'disconnect': return disconnect();
     case 'sync': return runSync();
   }
+});
+
+$('#review-date-form').addEventListener('submit', event => {
+  event.preventDefault();
+  const target = $('#review-date').value;
+  const today = dayKey(Date.now());
+  const earliest = earliestDate(state);
+  const page = pageForDate(target, today, review.range, earliest && earliest <= today ? earliest : today);
+  if (page === undefined) return announce('请选择最早有记录日期至今天之间的日期。');
+  review = { ...review, page, day: target, sessions: 0, dayTasks: false, tasks: false };
+  renderData();
+  const detail = $('#review-day');
+  detail?.focus({ preventScroll: true });
+  detail?.scrollIntoView({ block: 'nearest' });
 });
 
 $('#focus-task').addEventListener('change', event => { selectedTask = event.target.value; });

@@ -8,7 +8,7 @@ const fixture = JSON.parse(readFileSync(new URL('focus_review.json', parity)));
 process.env.TZ = fixture.zone;
 const { dayKey } = await import('./model.mjs');
 const { decodeState } = await import('./storage.mjs');
-const { chronologicalSessions, duration, earliestDate, focusReview, historySummary, nextPage, pageEnd } = await import('./review.mjs');
+const { chronologicalSessions, duration, earliestDate, focusReview, historySummary, nextPage, pageEnd, pageForDate } = await import('./review.mjs');
 
 // Records go through the same lenient decoder the page uses.
 const records = data => decodeState({ histogram: data.histogram ?? {}, dailyBlocks: data.dailyBlocks ?? {}, blockHistory: data.blockHistory ?? {}, plants: data.plants ?? {} });
@@ -79,6 +79,33 @@ test('paging keeps a fixed anchor and returns to the rolling window', () => {
   assert.deepEqual(nextPage(page, 7, '2024-03-12'), { anchor: '2024-03-12', offset: -1 });
   assert.equal(nextPage({ anchor: '2024-03-12', offset: -1 }, 7, '2024-03-12'), null, 'the next window reaches today');
   assert.deepEqual(nextPage({ anchor: '2024-03-12', offset: -1 }, 7, '2024-03-13'), { anchor: '2024-03-12', offset: 0 }, 'after midnight the anchored page does not slide');
+});
+
+test('date jumps find the requested day at range boundaries, including leap day and DST', () => {
+  const earliest = '2023-10-01';
+  const data = records(fixture);
+  for (const range of [7, 30, 90]) {
+    assert.equal(pageForDate(today, today, range, earliest), null);
+    const recent = focusReview(range, today, data);
+    assert.equal(pageForDate(recent.startKey, today, range, earliest), null);
+    for (const target of ['2024-03-05', '2024-02-29', '2024-01-01', earliest]) {
+      const page = pageForDate(target, today, range, earliest);
+      const report = focusReview(range, page ? pageEnd(page, range) : today, data);
+      assert.ok(report.startKey <= target && target <= report.endKey);
+      assert.equal(report.selectedDay(target).key, target);
+    }
+  }
+  assert.deepEqual(pageForDate('2024-03-05', today, 7, earliest), { anchor: today, offset: -1 });
+  assert.deepEqual(pageForDate('2024-02-27', today, 7, earliest), { anchor: today, offset: -2 });
+  assert.equal(pageForDate('2024-03-13', today, 7, earliest), undefined);
+  assert.equal(pageForDate('2024-02-30', today, 7, earliest), undefined);
+  assert.equal(pageForDate('', today, 7, earliest), undefined);
+  assert.equal(pageForDate('2023-09-30', today, 7, earliest), undefined);
+  assert.equal(pageForDate(today, today, 5, earliest), undefined);
+  assert.equal(pageForDate('2024-03-11', today, 7), undefined, 'empty history only allows today');
+  const empty = focusReview(7, '2024-01-01', records({}));
+  assert.equal(empty.hasRecords, false);
+  assert.equal(empty.selectedDay('2023-12-31').key, '2023-12-31');
 });
 
 test('history summary and durations use the native wording', () => {

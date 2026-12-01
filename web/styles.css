@@ -178,6 +178,8 @@ button.chart-col[aria-pressed="true"] .bar { background: #2a6046; }
 .badge { border-radius: 99px; background: var(--mint); color: var(--green); padding: 4px 8px; font: 11px var(--mono); white-space: nowrap; }
 .stats-grid .panel strong { display: block; font: 600 28px/1.2 var(--mono); margin-block: 7px 0; }
 .stats-grid .panel small { color: var(--muted); }
+.review-date-form { display: flex; align-items: center; flex-wrap: wrap; gap: 8px; margin-bottom: 16px; color: var(--muted); font-size: 13px; }
+.review-date-form input { min-height: 40px; min-width: 0; max-width: 100%; border: 1px solid var(--line); border-radius: 9px; background: var(--panel); color: var(--ink); padding: 7px 10px; }
 .review-range { display: inline-flex; gap: 4px; }
 .review-range button[aria-pressed="true"] { background: var(--mint); border-color: #cbdcc8; }
 .period-nav { display: flex; align-items: center; gap: 8px; margin-bottom: 12px; font: 12px var(--mono); color: var(--ink); }

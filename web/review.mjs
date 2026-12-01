@@ -105,6 +105,16 @@ export function earliestDate(records) {
 /** An earlier window counted from a fixed anchor day, so it does not slide across midnight. */
 export const pageEnd = (page, range) => addDays(page.anchor, page.offset * range);
 
+/** Locate a date in a window anchored to today, using calendar days rather than local elapsed hours.
+ *  null denotes the rolling current window; undefined denotes an invalid or unavailable date.
+ */
+export function pageForDate(target, today, range, earliest = today) {
+  if (!parseDayKey(target) || !parseDayKey(today) || !parseDayKey(earliest) ||
+      target < earliest || target > today || !reviewRanges.includes(range)) return undefined;
+  const offset = Math.floor((Date.parse(today) - Date.parse(target)) / (86_400_000 * range));
+  return offset ? { anchor: today, offset: -offset } : null;
+}
+
 export function nextPage(page, range, today) {
   const next = { ...page, offset: page.offset + 1 };
   return pageEnd(next, range) < today ? next : null;
