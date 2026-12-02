@@ -9,7 +9,7 @@ import {
   moveTaskToToday, pendingCount, removeTask, renameCategory, setTaskTitle, toggleTask, unfinishedTasks,
 } from './tasks.mjs';
 import {
-  chronologicalSessions, duration, earliestDate, focusReview, historySummary, nextPage, pageEnd, pageForDate, reviewRanges, summarizeTasks,
+  chronologicalSessions, duration, earliestDate, focusReview, historySummary, nextPage, pageEnd, pageForDate, reviewRanges, summarizeTasks, taskHistory,
 } from './review.mjs';
 import { applyBlockTemplate, blockTemplates, templateRanges } from './block-templates.mjs';
 import { blockBudgets, planResults, recommendPlanBlock, removePlan, savePlan } from './plans.mjs';
@@ -38,7 +38,7 @@ const budgets = new Map();
 const remindedBlocks = new Set();
 let selectedTask = '';
 let refreshPlanPreview;
-let review = { range: 7, page: null, day: null, sessions: 0, dayTasks: false, tasks: false };
+let review = { history: null, range: 7, page: null, day: null, sessions: 0, dayTasks: false, tasks: false };
 let lastCalendar = '';
 let lastTimer = '';
 let lastClock = '';
@@ -474,25 +474,55 @@ function renderTasks(day, plans) {
 function taskBreakdown(tasks, totalPomodoros, expanded, action) {
   if (!tasks.length) return `<p class="muted">从今日任务开始并完成一个番茄，即可看到任务用时。</p>`;
   const linked = tasks.reduce((sum, task) => sum + task.pomodoros, 0);
-  const rows = (expanded ? tasks : tasks.slice(0, 5)).map(task => `<li class="task-row"><span class="task-name">${escape(task.title)}</span><span class="badge">${task.minutes} 分钟 · ${task.pomodoros} 个番茄</span></li>`).join('');
+  const rows = (expanded ? tasks : tasks.slice(0, 5)).map(task => `<li class="task-row">
+    <button type="button" class="task-name history-open" data-action="task-history" data-id="${escape(task.id)}"
+      data-focus-key="${action}-${escape(task.id)}" aria-label="查看「${escape(task.title)}」的区间专注记录">${escape(task.title)}</button>
+    <span class="badge">${task.minutes} 分钟 · ${task.pomodoros} 个番茄</span></li>`).join('');
   return `<p class="muted">${linked > totalPomodoros ? linked : `${linked} / ${totalPomodoros}`} 个番茄关联了任务</p><ul class="task-list">${rows}</ul>
     ${tasks.length > 5 ? `<button class="text-button" type="button" data-action="${action}">${expanded ? '收起任务' : `查看全部 ${tasks.length} 项任务`}</button>` : ''}`;
+}
+
+function sessionRow(session, completionDay) {
+  let start = '开始时间未知';
+  if (session.startedAt > 0 && Number.isFinite(new Date(session.startedAt).getTime())) {
+    const startDay = dayKey(session.startedAt);
+    start = `${startDay === completionDay ? '' : `${startDay} `}${timeFormatter.format(session.startedAt)} 开始`;
+  }
+  return `<li class="session-row"><strong>${escape(session.title)}</strong><small>${start} · ${session.minutes} 分钟</small></li>`;
 }
 
 function sessionDetails(day) {
   const expanded = review.sessions > 0;
   const sessions = chronologicalSessions(day.taskSessions);
-  const rows = sessions.slice(0, review.sessions).map(session => {
-    let start = '开始时间未知';
-    if (session.startedAt > 0) {
-      const startDay = dayKey(session.startedAt);
-      start = `${startDay === day.key ? '' : `${startDay} `}${timeFormatter.format(session.startedAt)} 开始`;
-    }
-    return `<li class="session-row"><strong>${escape(session.title)}</strong><small>${start} · ${session.minutes} 分钟</small></li>`;
-  }).join('');
+  const rows = sessions.slice(0, review.sessions).map(session => sessionRow(session, day.key)).join('');
   const more = Math.min(5, sessions.length - review.sessions);
   return `<button class="disclosure" type="button" data-action="sessions" aria-expanded="${expanded}">专注明细<span class="muted">${sessions.length} 条</span>${icon(expanded ? 'minus' : 'plus')}</button>
     ${expanded ? `<ul class="session-list">${rows}</ul>${more > 0 ? `<button class="text-button" type="button" data-action="more-sessions">再显示 ${more} 条</button>` : ''}` : ''}`;
+}
+
+function rangeTaskDetails(report) {
+  const history = review.history && taskHistory(report, review.history.id);
+  if (!history) {
+    review.history = null;
+    return taskBreakdown(report.tasks, report.totals.pomodoros, review.tasks, 'range-tasks');
+  }
+  let remaining = review.history.limit;
+  const groups = [];
+  for (const day of history.days) {
+    if (remaining <= 0) break;
+    const visible = day.sessions.slice(0, remaining);
+    remaining -= visible.length;
+    groups.push(`<section class="history-day"><div class="history-heading"><h4>${day.key}</h4>
+      <span class="muted">${day.sessions.length} 个番茄 · ${day.minutes} 分钟</span>
+      <button type="button" class="text-button" data-action="review-day" data-day="${day.key}"
+        aria-label="查看 ${day.key} 当日明细">查看当日</button></div>
+      <ul class="session-list">${visible.map(session => sessionRow(session, day.key)).join('')}</ul></section>`);
+  }
+  const more = Math.min(5, history.pomodoros - review.history.limit);
+  return `<div class="history-heading"><h3 id="task-history-title" tabindex="-1">${escape(history.title)}</h3>
+    <button class="text-button" type="button" data-action="history-close">返回任务列表</button></div>
+    <p class="muted">本区间共 ${history.days.length} 天 · ${history.pomodoros} 个番茄 · ${history.minutes} 分钟</p>
+    ${groups.join('')}${more > 0 ? `<button type="button" class="text-button" data-action="history-more">再显示 ${more} 条</button>` : ''}`;
 }
 
 function metric(value, caption) {
@@ -529,7 +559,7 @@ function renderReview(today) {
       ${report.hasRecords ? `${chart(report.days, day?.key ?? '')}<p class="muted">按完成的专注分钟计，点选日期查看当日明细。</p>` : empty('这段时间还没有专注记录', '所选日期内没有番茄、时间块或种植记录。', 'review')}</article>
     ${detail}
     ${recorded.length ? `<article class="panel later-panel"><div class="panel-heading"><h2>有记录的日期</h2><span class="badge">${recorded.length} 天</span></div><ul class="task-list">${recorded.map(item => `<li><button type="button" class="day-row" data-action="review-day" data-day="${item.key}" aria-pressed="${item.key === day?.key}"><span>${item.key.slice(5).replace('-', '/')} ${weekdayOf(item.key)}</span><small>${item.pomodoros} 个番茄 · ${item.minutes} 分钟${item.completedBlocks ? ` · 达标 ${item.completedBlocks} 块` : ''}</small></button></li>`).join('')}</ul></article>` : ''}
-    <article class="panel later-panel"><div class="panel-heading"><h2>任务用时</h2><span class="badge">${report.startKey.slice(5)} 至 ${report.endKey.slice(5)}</span></div>${taskBreakdown(report.tasks, report.totals.pomodoros, review.tasks, 'range-tasks')}</article>
+    <article class="panel later-panel" id="range-task-history"><div class="panel-heading"><h2 id="range-task-heading" tabindex="-1">任务用时</h2><span class="badge">${report.startKey.slice(5)} 至 ${report.endKey.slice(5)}</span></div>${rangeTaskDetails(report)}</article>
     <div class="review-foot"><div class="integration-actions">${report.tasks.length ? `<button class="button button-quiet" type="button" data-action="export-tasks">${icon('download')} 导出任务用时</button>` : ''}
       <button class="button button-quiet danger" type="button" data-action="clear-stats" ${Object.keys(state.histogram).length ? '' : 'disabled'}>清空番茄统计</button>
       <button class="button button-quiet danger" type="button" data-action="clear-blocks" ${Object.keys(state.dailyBlocks).length || Object.keys(state.plants).length || Object.keys(state.blockHistory).length ? '' : 'disabled'}>清空块记录与植物</button></div>
@@ -1105,23 +1135,24 @@ document.addEventListener('click', event => {
     case 'clear-stats': return confirm('清空番茄统计', '清空所有日期的番茄数、专注分钟和任务用时。任务、时间块和种植记录会保留。此操作不可撤销。', '清空番茄统计', () => changeState(current => clearHistogram(current)));
     case 'clear-blocks': return confirm('清空块记录与植物', '清空所有日期的时间块进度、达标记录和种植。番茄统计和每日任务会保留。此操作不可撤销。', '清空块记录', () => changeState(current => clearBlockHistory(current)));
     case 'range':
-      review = { ...review, range: Number(button.dataset.range), page: null, day: null, sessions: 0 };
+      review = { ...review, history: null, range: Number(button.dataset.range), page: null, day: null, sessions: 0 };
       renderData();
       return $(`[data-range="${review.range}"][data-action="range"]`).focus();
     case 'page-back': {
       const page = review.page ?? { anchor: dayKey(Date.now()), offset: 0 };
-      review = { ...review, page: { ...page, offset: page.offset - 1 }, day: null, sessions: 0 };
+      review = { ...review, history: null, page: { ...page, offset: page.offset - 1 }, day: null, sessions: 0 };
       return renderData();
     }
     case 'page-next':
-      review = { ...review, page: review.page && nextPage(review.page, review.range, dayKey(Date.now())), day: null, sessions: 0 };
+      review = { ...review, history: null, page: review.page && nextPage(review.page, review.range, dayKey(Date.now())), day: null, sessions: 0 };
       return renderData();
     case 'page-today':
-      review = { ...review, page: null, day: null, sessions: 0 };
+      review = { ...review, history: null, page: null, day: null, sessions: 0 };
       return renderData();
     case 'review-day':
       review = { ...review, day: button.dataset.day, sessions: 0, dayTasks: false };
       renderData();
+      $('#review-day')?.focus({ preventScroll: true });
       return $('#review-day')?.scrollIntoView({ block: 'nearest', behavior: 'smooth' });
     case 'sessions':
       review.sessions = review.sessions ? 0 : 5;
@@ -1129,6 +1160,24 @@ document.addEventListener('click', event => {
     case 'more-sessions':
       review.sessions += 5;
       return renderData();
+    case 'task-history':
+      review.history = { id: button.dataset.id, limit: 5, origin: button.dataset.focusKey };
+      renderData();
+      return $('#task-history-title')?.focus();
+    case 'history-more': {
+      const previous = review.history.limit;
+      review.history.limit += 5;
+      renderData();
+      const firstNew = document.querySelectorAll('#range-task-history .session-row')[previous];
+      if (firstNew) { firstNew.tabIndex = -1; firstNew.focus(); }
+      return;
+    }
+    case 'history-close': {
+      const origin = review.history.origin;
+      review.history = null;
+      renderData();
+      return (document.querySelector(`[data-focus-key="${CSS.escape(origin)}"]`) ?? $('#range-task-heading')).focus();
+    }
     case 'day-tasks': review.dayTasks = !review.dayTasks; return renderData();
     case 'range-tasks': review.tasks = !review.tasks; return renderData();
     case 'connect': return connectDialog();
@@ -1145,7 +1194,7 @@ $('#review-date-form').addEventListener('submit', event => {
   const earliest = earliestDate(state);
   const page = pageForDate(target, today, review.range, earliest && earliest <= today ? earliest : today);
   if (page === undefined) return announce('请选择最早有记录日期至今天之间的日期。');
-  review = { ...review, page, day: target, sessions: 0, dayTasks: false, tasks: false };
+  review = { ...review, history: null, page, day: target, sessions: 0, dayTasks: false, tasks: false };
   renderData();
   const detail = $('#review-day');
   detail?.focus({ preventScroll: true });

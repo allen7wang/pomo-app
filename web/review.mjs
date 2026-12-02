@@ -19,6 +19,21 @@ export function chronologicalSessions(sessions) {
   return [...sessions].sort((a, b) => Math.max(0, b.startedAt) - Math.max(0, a.startedAt) || (a.id < b.id ? -1 : a.id > b.id ? 1 : 0));
 }
 
+// Keep the completion day recorded in the histogram, including for overnight sessions.
+export function taskHistory(report, taskId) {
+  const task = report.tasks.find(item => item.id === taskId);
+  if (!task) return null;
+  const days = [];
+  for (const day of report.days) {
+    const sessions = day.taskSessions.filter(session => session.taskId === taskId);
+    if (sessions.length) days.push({
+      key: day.key, minutes: sessions.reduce((sum, session) => sum + session.minutes, 0),
+      sessions: chronologicalSessions(sessions),
+    });
+  }
+  return { ...task, days: days.reverse() };
+}
+
 function blocks(daily, history, plants) {
   const progress = daily?.blockProgress ?? [];
   const goals = daily?.blockGoals ?? [];

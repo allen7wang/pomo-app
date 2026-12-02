@@ -7,7 +7,7 @@ const parity = process.env.PARITY_DIR ? new URL(`file://${process.env.PARITY_DIR
 const fixture = JSON.parse(readFileSync(new URL('focus_review.json', parity)));
 const { dayKey } = await import('./model.mjs');
 const { decodeState } = await import('./storage.mjs');
-const { chronologicalSessions, duration, earliestDate, focusReview, historySummary, nextPage, pageEnd, pageForDate } = await import('./review.mjs');
+const { chronologicalSessions, duration, earliestDate, focusReview, historySummary, nextPage, pageEnd, pageForDate, taskHistory } = await import('./review.mjs');
 
 // Records go through the same lenient decoder the page uses.
 const records = data => decodeState({ histogram: data.histogram ?? {}, dailyBlocks: data.dailyBlocks ?? {}, blockHistory: data.blockHistory ?? {}, plants: data.plants ?? {} });
@@ -122,4 +122,75 @@ test('history summary and durations use the native wording', () => {
   const summary = historySummary({ a: { pomodoros: 3, minutes: 90 }, b: { pomodoros: 1, minutes: 25 } });
   assert.deepEqual([summary.pomodoros, summary.minutes, summary.average], [4, 115, 2]);
   assert.deepEqual([duration(45), duration(120), duration(135)], ['45 分钟', '2 小时', '2 小时 15 分']);
+});
+
+// A carried task has a stable ID even when renamed. The histogram is the source of
+// truth for its completion day, including sessions imported without a start time.
+function historyFixture() {
+  const session = (id, taskId, title, minutes, startedAt) => ({ id, taskId, title, minutes, startedAt });
+  const histogram = {
+    '2024-03-12': { taskSessions: [
+      session('legacy', 'draft', '旧版导入', 3, null),
+      session('overnight', 'draft', '初稿', 5, Date.parse('2024-03-11T23:59:00Z')),
+      session('new', 'draft', '定稿', 7, Date.parse('2024-03-12T10:00:00Z')),
+      session('another', 'other', '定稿', 22, Date.parse('2024-03-12T12:00:00Z')),
+    ] },
+    '2024-03-06': { taskSessions: [
+      session('early', 'draft', '提纲', 10, Date.parse('2024-03-06T21:00:00Z')),
+    ] },
+    '2024-03-05': { taskSessions: [session('before', 'draft', '准备', 4, 0)] },
+    '2024-03-13': { taskSessions: [session('future', 'draft', '明天', 12, 0)] },
+    '2024-03-10': { pomodoros: 1, minutes: 25 }, // a focus without a linked task
+  };
+  return records({ histogram });
+}
+
+test('task history is grouped by completion date with the original title and duration of each focus', () => {
+  const report = focusReview(7, '2024-03-12', historyFixture());
+  const detail = taskHistory(report, 'draft');
+  assert.deepEqual([detail.title, detail.pomodoros, detail.minutes], ['定稿', 4, 25]);
+  assert.deepEqual(detail.days.map(day => [day.key, day.minutes]), [['2024-03-12', 15], ['2024-03-06', 10]]);
+  assert.deepEqual(detail.days[0].sessions.map(row => [row.id, row.title, row.minutes]), [
+    ['new', '定稿', 7], ['overnight', '初稿', 5], ['legacy', '旧版导入', 3],
+  ]);
+  assert.equal(detail.days[0].sessions[2].startedAt, 0);
+});
+
+test('same-title tasks stay separate and unassigned or missing tasks have no history', () => {
+  const report = focusReview(7, '2024-03-12', historyFixture());
+  const other = taskHistory(report, 'other');
+  assert.deepEqual([other.title, other.pomodoros, other.minutes], ['定稿', 1, 22]);
+  assert.equal(taskHistory(report, '定稿'), null);
+  assert.equal(taskHistory(report, 'missing'), null);
+  assert.equal(taskHistory(focusReview(7, '2024-04-12', historyFixture()), 'draft'), null);
+});
+
+test('task history follows the selected window and includes archived sessions with no current task', () => {
+  const data = historyFixture();
+  assert.deepEqual(data.topThree.history, {});
+  const older = taskHistory(focusReview(7, '2024-03-05', data), 'draft');
+  assert.deepEqual(older.days.map(day => day.key), ['2024-03-05']);
+  for (const range of [30, 90]) {
+    const detail = taskHistory(focusReview(range, '2024-03-12', data), 'draft');
+    assert.deepEqual(detail.days.map(day => day.key), ['2024-03-12', '2024-03-06', '2024-03-05']);
+    assert.equal(detail.minutes, 29);
+    assert.equal(detail.pomodoros, 5);
+  }
+});
+
+test('opening histories does not reorder stored sessions or change either report export', () => {
+  const data = historyFixture();
+  const before = structuredClone(data);
+  const report = focusReview(7, '2024-03-12', data);
+  const originalOrder = report.days.at(-1).taskSessions.map(row => row.id);
+  for (const task of report.tasks) {
+    const detail = taskHistory(report, task.id);
+    assert.equal(task.minutes, detail.days.reduce((sum, day) => sum + day.minutes, 0));
+    assert.equal(task.pomodoros, detail.days.reduce((sum, day) => sum + day.sessions.length, 0));
+  }
+  assert.deepEqual(report.days.at(-1).taskSessions.map(row => row.id), originalOrder);
+  assert.deepEqual(data, before);
+  const after = focusReview(7, '2024-03-12', data);
+  assert.equal(report.taskCsv, after.taskCsv);
+  assert.equal(report.csv, after.csv);
 });

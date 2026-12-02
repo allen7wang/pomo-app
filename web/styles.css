@@ -197,6 +197,11 @@ button.chart-col[aria-pressed="true"] .bar { background: #2a6046; }
 .disclosure { width: 100%; display: flex; align-items: center; gap: 8px; margin-top: 10px; padding: 9px 0; border: 0; border-top: 1px solid var(--line); background: transparent; color: var(--ink); font-weight: 650; font-size: 13px; }
 .disclosure .muted { margin-left: auto; }
 .disclosure .icon { width: 15px; height: 15px; color: var(--green); }
+.history-open { padding: 6px 0; min-height: 36px; text-align: left; border: 0; background: transparent; color: var(--green); text-decoration: underline; text-underline-offset: 3px; }
+.history-heading { display: flex; flex-wrap: wrap; gap: 6px 12px; align-items: baseline; }
+.history-heading h3, .history-heading h4 { margin: 0; overflow-wrap: anywhere; }
+.history-heading button { margin-left: auto; }
+.history-day { margin-top: 12px; border-top: 1px solid var(--line); padding-top: 10px; }
 .session-list { list-style: none; margin: 0 0 6px; padding: 0; }
 .session-row { display: grid; gap: 2px; padding: 7px 0; border-bottom: 1px solid var(--line); }
 .session-row strong { font-size: 13px; overflow-wrap: anywhere; }
