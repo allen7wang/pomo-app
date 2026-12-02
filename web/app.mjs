@@ -11,6 +11,7 @@ import {
 import {
   chronologicalSessions, duration, earliestDate, focusReview, historySummary, nextPage, pageEnd, pageForDate, reviewRanges, summarizeTasks, taskHistory,
 } from './review.mjs';
+import { startQuickFocus } from './quick-focus.mjs';
 import { applyBlockTemplate, blockTemplates, templateRanges } from './block-templates.mjs';
 import { blockBudgets, planResults, recommendPlanBlock, removePlan, savePlan } from './plans.mjs';
 import { legacyKey, loadState, saveState, storageKey } from './storage.mjs';
@@ -105,7 +106,10 @@ async function changeState(change, { skipAfterSettle = false, requireSave = fals
     try {
       if (requireSave && !writable) throw new Error('浏览器存储不可写，无法保存。');
       if (change && (!settled.changed || !skipAfterSettle)) result = change(state, now) ?? null;
-    } catch (error) { failure = error; }
+    } catch (error) {
+      if (beforeChange) state = beforeChange;
+      failure = error;
+    }
     if (settled.changed || (change && !failure)) {
       if (!persist() && beforeChange) {
         state = beforeChange;
@@ -386,7 +390,9 @@ function renderFocus(now, day, today, plans) {
   const taskCopy = todays.length ? empty('今日任务已完成', '可以添加下一件要做的事。', 'check') : empty('今天还没有任务', '从一件想完成的事开始。', 'task');
   $('#task-preview').innerHTML = `<div class="panel-heading"><div><p class="eyebrow">TODAY</p><h2>今日要事</h2></div><a class="text-button" href="#tasks">全部 ${icon('arrow')}</a></div>
     ${preview.length ? `<ul class="task-list">${preview.map(item => taskRow(item.task, day, item.category, 'preview', { focusable: true })).join('')}</ul>` : taskCopy}
-    <button class="text-button add-line" type="button" data-action="add" data-category="0">${icon('plus')} 添加任务</button>`;
+    <div class="integration-actions add-line">
+      ${state.timer.phase === 'IDLE' && writable ? `<button class="button button-primary" type="button" data-action="quick-focus">${icon('play')} 快速任务专注</button>` : ''}
+      <button class="text-button" type="button" data-action="add" data-category="0">${icon('plus')} 添加任务</button></div>`;
   const settings = state.settings;
   const templateButton = `<button class="text-button" type="button" data-action="block-template" ${writable ? '' : 'disabled'}>${icon('grid')} 时间块模板</button>`;
   if (!settings.enableBlockMode) {
@@ -818,6 +824,47 @@ function planDialog({ key: day, id: taskId }) {
   updateBudget();
 }
 
+function quickFocusDialog() {
+  const day = logicalDayKey(state.settings, Date.now());
+  const store = state.topThree;
+  const groups = store.categoryNames.map((label, i) => {
+    const tasks = activeTasks(store, day, i).filter(isUnfinished);
+    return tasks.length ? `<optgroup label="${escape(label)}">${tasks.map(task =>
+      `<option value="${escape(task.id)}">${escape(task.title)}</option>`).join('')}</optgroup>` : '';
+  }).join('');
+  const categories = store.categoryNames.map((name, i) => {
+    const full = !canAddTask(store, day, i);
+    return `<option value="${i}" ${full ? 'disabled' : ''}>${escape(name)}${full ? '（已满）' : ''}</option>`;
+  }).join('');
+  const [min, max] = limits.pomoDurationMins;
+  showDialog('快速任务专注', `
+    ${groups ? `<label>本次任务<select name="taskId"><option value="">新建每日任务</option>${groups}</select></label>` : ''}
+    <fieldset class="quick-new-task"><legend>新建每日任务</legend>
+      <label>任务名称<input name="title" maxlength="120" required></label>
+      <label>分类<select name="category">${categories}</select></label></fieldset>
+    <label>本次专注（分钟）<input name="minutes" type="number" min="${min}" max="${max}" step="1" required value="${state.settings.pomoDurationMins}"></label>
+    <p class="muted">下次普通专注仍使用设置中的时长。</p>`, '开始专注', async values => {
+    const taskId = values.get('taskId');
+    const input = { day, taskId, title: values.get('title'), category: Number(values.get('category')), minutes: Number(values.get('minutes')) };
+    const owner = connection?.owner ?? null;
+    sounds.unlock();
+    if (state.timer.phase === 'IDLE') showScene(qishi.prepare(ambientIntent(state, true)));
+    await changeState((current, now) => startQuickFocus(current, now, input, owner), { requireSave: true });
+    dialog.addEventListener('close', () => $('#timer-primary').focus(), { once: true });
+    if (!taskId) scheduleSync();
+  });
+  const form = dialog.querySelector('form');
+  const picker = form.elements.taskId;
+  if (picker) {
+    const fields = form.querySelector('.quick-new-task');
+    const update = () => { fields.disabled = fields.hidden = Boolean(picker.value); };
+    picker.value = selectedTask || '';
+    picker.addEventListener('change', update);
+    update();
+    if (picker.value) form.elements.minutes.focus();
+  }
+}
+
 function taskDialog(category, existing) {
   const store = state.topThree;
   const choices = store.categoryNames.map((name, index) =>
@@ -1112,6 +1159,7 @@ document.addEventListener('click', event => {
     case 'sound':
       sounds.unlock();
       return changeState(current => { current.settings.sound = !current.settings.sound; });
+    case 'quick-focus': return quickFocusDialog();
     case 'add': return taskDialog(Number(button.dataset.category) || 0);
     case 'check': case 'edit': case 'delete': case 'delete-unfinished': case 'carry': case 'focus': return changeTask(action, button.dataset);
     case 'plan-edit': return planDialog(button.dataset);
