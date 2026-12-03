@@ -228,6 +228,13 @@ li:last-child > .day-row { border-bottom: 0; }
 .muted { color: var(--muted); font-size: 13px; }
 .form { display: grid; gap: 14px; margin-top: 16px; }
 .form label { display: grid; gap: 5px; color: var(--muted); font-size: 13px; }
+.focus-recap { display: grid; gap: 4px; margin-top: 12px; border-top: 1px solid var(--line); padding-top: 10px; }
+.focus-recap small { color: var(--muted); }
+.focus-recap .text-button, .session-row .text-button { justify-self: start; }
+.focus-recap strong, .focus-note, .calendar-preview { overflow-wrap: anywhere; }
+.focus-note { white-space: pre-wrap; color: var(--ink); }
+.calendar-preview { padding-inline-start: 1.4rem; }
+.calendar-preview li + li { margin-top: .65rem; }
 .form textarea { resize: vertical; font: inherit; }
 .import-rows { max-height: 12rem; overflow: auto; padding-left: 1.5em; overflow-wrap: anywhere; }
 .import-rows small { color: var(--muted); }

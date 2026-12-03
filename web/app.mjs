@@ -11,6 +11,9 @@ import {
 import {
   chronologicalSessions, comparePeriods, duration, earliestDate, focusReview, historySummary, nextPage, pageEnd, pageForDate, reviewRanges, summarizeTasks, taskHistory,
 } from './review.mjs';
+import { configureWorkspace, homeViews, landingView } from './workspace.mjs';
+import { findSession, latestTaskSession, noteLimit, saveFocusNote } from './focus-notes.mjs';
+import { calendarBlocks, calendarFile } from './plan-calendar.mjs';
 import { importTasks, previewImport } from './task-import.mjs';
 import { startQuickFocus } from './quick-focus.mjs';
 import { applyBlockTemplate, blockTemplates, templateRanges } from './block-templates.mjs';
@@ -393,12 +396,14 @@ function renderFocus(now, day, today, plans) {
   const store = state.topThree;
   const todays = store.categoryNames.flatMap((_, category) => activeTasks(store, day, category).map(task => ({ task, category })));
   const preview = todays.filter(item => !item.task.isCompleted).slice(0, 3);
+  const recent = state.histogram[today]?.taskSessions?.at(-1);
   const taskCopy = todays.length ? empty('今日任务已完成', '可以添加下一件要做的事。', 'check') : empty('今天还没有任务', '从一件想完成的事开始。', 'task');
   $('#task-preview').innerHTML = `<div class="panel-heading"><div><p class="eyebrow">TODAY</p><h2>今日要事</h2></div><a class="text-button" href="#tasks">全部 ${icon('arrow')}</a></div>
     ${preview.length ? `<ul class="task-list">${preview.map(item => taskRow(item.task, day, item.category, 'preview', { focusable: true })).join('')}</ul>` : taskCopy}
     <div class="integration-actions add-line">
       ${state.timer.phase === 'IDLE' && writable ? `<button class="button button-primary" type="button" data-action="quick-focus">${icon('play')} 快速任务专注</button>` : ''}
-      <button class="text-button" type="button" data-action="add" data-category="0">${icon('plus')} 添加任务</button></div>`;
+      <button class="text-button" type="button" data-action="add" data-category="0">${icon('plus')} 添加任务</button></div>
+    ${recent ? `<div class="focus-recap"><small>今天最近一次任务专注 · ${recent.minutes} 分钟</small><strong>${escape(recent.title)}</strong>${noteButton(recent, today)}</div>` : ''}`;
   const settings = state.settings;
   const templateButton = `<button class="text-button" type="button" data-action="block-template" ${writable ? '' : 'disabled'}>${icon('grid')} 时间块模板</button>`;
   if (!settings.enableBlockMode) {
@@ -473,7 +478,7 @@ function renderTasks(day, plans) {
     ? `<p class="notice sync-notice" role="status">${pending ? `本机有 ${pending} 项修改待同步到 Habitica。` : ''}${escape(syncMessage)}</p>` : '';
   const budgetRows = blockBudgets(state.settings, plans).filter(budget => budget.planned > 0).map(({ index, planned, target }) =>
     `<li ${planned > target ? 'class="over-budget"' : ''}>B${index + 1} · 已排 ${planned} / 目标 ${target}${planned > target ? ` · 超出 ${planned - target} 个` : ''}</li>`).join('');
-  const planBoard = plans.length ? `<article class="panel plan-board"><div class="panel-heading"><h2>今日时间块安排</h2><span class="badge">任务日 ${day}</span></div>
+  const planBoard = plans.length ? `<article class="panel plan-board"><div class="panel-heading"><h2>今日时间块安排</h2><div class="integration-actions"><span class="badge">任务日 ${day}</span><button class="button button-quiet" data-action="calendar-export" type="button">导出日历</button></div></div>
     ${budgetRows ? `<ul class="plan-budgets" aria-label="各时段的番茄预算">${budgetRows}</ul>` : ''}
     <ul class="task-list">${planRows(plans, day, { interactive: true, removable: true })}</ul></article>` : '';
   $('#task-board').innerHTML = `${syncNotice}${planBoard}<div class="category-grid">${categoryPanels}</div>
@@ -494,13 +499,19 @@ function taskBreakdown(tasks, totalPomodoros, expanded, action) {
     ${tasks.length > 5 ? `<button class="text-button" type="button" data-action="${action}">${expanded ? '收起任务' : `查看全部 ${tasks.length} 项任务`}</button>` : ''}`;
 }
 
+function noteButton(session, day) {
+  return writable ? `<button class="text-button" data-action="focus-note" data-day="${day}" data-id="${escape(session.id)}" type="button">${session.outcome || session.nextStep ? '编辑笔记' : '记下成果'}</button>` : '';
+}
+
 function sessionRow(session, completionDay) {
   let start = '开始时间未知';
   if (session.startedAt > 0 && Number.isFinite(new Date(session.startedAt).getTime())) {
     const startDay = dayKey(session.startedAt);
     start = `${startDay === completionDay ? '' : `${startDay} `}${timeFormatter.format(session.startedAt)} 开始`;
   }
-  return `<li class="session-row"><strong>${escape(session.title)}</strong><small>${start} · ${session.minutes} 分钟</small></li>`;
+  return `<li class="session-row"><strong>${escape(session.title)}</strong><small>${start} · ${session.minutes} 分钟</small>
+    ${session.outcome ? `<p class="focus-note">成果 · ${escape(session.outcome)}</p>` : ''}
+    ${session.nextStep ? `<p class="focus-note">下一步 · ${escape(session.nextStep)}</p>` : ''}${noteButton(session, completionDay)}</li>`;
 }
 
 function sessionDetails(day) {
@@ -598,6 +609,8 @@ function renderData() {
   const now = Date.now();
   const day = logicalDayKey(state.settings, now);
   const today = dayKey(now);
+  $('#workspace-setup').disabled = !writable;
+  $('#workspace-setup').textContent = state.homeView ? '工作区偏好' : '配置工作区';
   lastCalendar = `${day}/${today}/${blockIndexAt(state.settings, now)}/${minuteOfDay(now)}`;
   $('#current-date').dateTime = today;
   $('#current-date').textContent = dateFormatter.format(now);
@@ -614,7 +627,7 @@ function renderData() {
 function showView() {
   const candidate = location.hash.slice(1);
   if (candidate === 'content') return;
-  const next = views.includes(candidate) ? candidate : 'focus';
+  const next = landingView(state, candidate);
   for (const name of views) $(`#view-${name}`).hidden = name !== next;
   for (const link of document.querySelectorAll('[data-view]')) {
     if (link.dataset.view === next) link.setAttribute('aria-current', 'page');
@@ -668,6 +681,45 @@ const checkbox = (name, label, checked) => `<label class="inline-field"><input n
 const numberField = (name, label, value) => `<label>${label}<input type="number" name="${name}" min="${limits[name][0]}" max="${limits[name][1]}" value="${value}" required></label>`;
 const soundSelect = (name, value, options) => `<select name="${name}">${options.map(option => `<option value="${escape(option)}" ${option === value ? 'selected' : ''}>${escape(soundLabel(option))}</option>`).join('')}</select>`;
 const volume = (name, value) => `<input type="range" name="${name}" min="0" max="1" step="0.05" value="${value}" aria-label="音量">`;
+
+function workspaceDialog() {
+  const original = { homeView: state.homeView, settings: state.settings };
+  const views = Object.entries(homeViews).map(([id, label]) => `<option value="${id}">${label}</option>`).join('');
+  const templates = blockTemplates.map(t => `<option value="${t.id}">${t.name}</option>`).join('');
+  showDialog('配置工作区', `<label>默认首页<select name="home">${views}</select></label>
+    <p class="muted" id="home-hint"></p>
+    <label>时间块<select name="template"><option value="keep">保留当前时段</option>${templates}</select></label>
+    <p class="muted" id="workspace-ranges"></p>`, '保存并进入', async values => {
+    const home = values.get('home');
+    await changeState(current => configureWorkspace(current, home, values.get('template'), original), { requireSave: true });
+    location.hash = home;
+  });
+  const form = dialog.querySelector('form');
+  form.elements.home.value = original.homeView || 'focus';
+  const update = () => {
+    const hints = { focus: '打开后直接开始专注。无需账号。', tasks: '打开后先安排今天的三件事。无需账号。',
+      habitica: '打开后进入 Habitica 页面。连接账号需另行操作。' };
+    $('#home-hint').textContent = hints[form.elements.home.value];
+    const template = form.elements.template.value;
+    $('#workspace-ranges').textContent = template === 'keep' ? '当前时间块设置将保留。' :
+      '将应用的时段：' + templateRanges(template, original.settings).map(rangeLabel).join('、');
+  };
+  form.addEventListener('change', update);
+  update();
+  form.elements.home.focus();
+}
+
+function focusNoteDialog(day, id) {
+  const session = findSession(state, day, id);
+  if (!session) return announce('这条专注记录已移除。');
+  const previous = { outcome: session.outcome ?? '', nextStep: session.nextStep ?? '' };
+  showDialog('专注笔记', `<p class="muted">${escape(session.title)} · ${day} · ${session.minutes} 分钟</p>
+    <label>这次完成了什么<textarea name="outcome" rows="3" maxlength="${noteLimit}">${escape(previous.outcome)}</textarea></label>
+    <label>下次从哪里继续<textarea name="nextStep" rows="2" maxlength="${noteLimit}">${escape(previous.nextStep)}</textarea></label>
+    <p class="muted">留空保存可移除该栏内容。</p>`, '保存笔记', values =>
+    changeState(current => saveFocusNote(current, day, id, previous, values.get('outcome'), values.get('nextStep')), { requireSave: true }));
+  dialog.querySelector('[name=outcome]').focus();
+}
 
 function blockTemplateDialog() {
   const original = state.settings;
@@ -864,6 +916,7 @@ function quickFocusDialog() {
   const [min, max] = limits.pomoDurationMins;
   showDialog('快速任务专注', `
     ${groups ? `<label>本次任务<select name="taskId"><option value="">新建每日任务</option>${groups}</select></label>` : ''}
+    <p id="resume-note" class="focus-note" hidden></p>
     <fieldset class="quick-new-task"><legend>新建每日任务</legend>
       <label>任务名称<input name="title" maxlength="120" required></label>
       <label>分类<select name="category">${categories}</select></label></fieldset>
@@ -882,7 +935,13 @@ function quickFocusDialog() {
   const picker = form.elements.taskId;
   if (picker) {
     const fields = form.querySelector('.quick-new-task');
-    const update = () => { fields.disabled = fields.hidden = Boolean(picker.value); };
+    const update = () => {
+      fields.disabled = fields.hidden = Boolean(picker.value);
+      const next = picker.value && latestTaskSession(state, picker.value, dayKey(Date.now()))?.nextStep;
+      const hint = form.querySelector('#resume-note');
+      hint.hidden = !next;
+      hint.textContent = next ? '上次留下的下一步 · ' + next : '';
+    };
     picker.value = selectedTask || '';
     picker.addEventListener('change', update);
     update();
@@ -1050,11 +1109,34 @@ function changeTask(action, dataset) {
   }).then(scheduleSync);
 }
 
+function calendarDialog() {
+  const day = logicalDayKey(state.settings, Date.now());
+  const preview = calendarBlocks(state, day);
+  const rows = preview.blocks.map(b => `<li><strong>B${b.block + 1} · ${b.start} 至 ${b.end}</strong>
+    <p>${b.tasks.map(t => escape(t.title) + '（' + t.estimate + ' 个番茄）').join('、')}</p></li>`).join('');
+  showDialog('导出今日日历', `<p>任务日 ${day} · ${preview.blocks.length} 个日历事件</p>
+    ${rows ? `<ol class="calendar-preview">${rows}</ol>` : ''}
+    ${preview.skipped ? `<p class="notice">有 ${preview.skipped} 项安排的时段已变更或未启用，请重新排期后导出。</p>` : ''}
+    <p class="muted">每个时间块生成一个事件，使用日历所在时区的当地时间。下载后可手动导入日历。</p>`, '下载 .ics', () => {
+    const current = loadState(localStorage);
+    if (!current.writable || logicalDayKey(current.state.settings, Date.now()) !== day ||
+        JSON.stringify(calendarBlocks(current.state, day)) !== JSON.stringify(preview))
+      throw new Error('日程已变化，请重新打开并确认。');
+    if (!preview.blocks.length) throw new Error('没有可导出的时间块。');
+    downloadFile(calendarFile(preview, Date.now()), `番时排期-${day}.ics`, 'text/calendar;charset=utf-8');
+  });
+  dialog.querySelector('[type=submit]').disabled = !preview.blocks.length;
+}
+
 function exportCsv(tasks = false) {
   const today = dayKey(Date.now());
   const report = focusReview(review.range, review.page ? pageEnd(review.page, review.range) : today, state);
   const [text, filename] = tasks ? [report.taskCsv, report.taskCsvFilename] : [report.csv, report.csvFilename];
-  const url = URL.createObjectURL(new Blob([text], { type: 'text/csv;charset=utf-8' }));
+  downloadFile(text, filename, 'text/csv;charset=utf-8');
+}
+
+function downloadFile(text, filename, type) {
+  const url = URL.createObjectURL(new Blob([text], { type }));
   const link = document.createElement('a');
   link.href = url;
   link.download = filename;
@@ -1216,6 +1298,9 @@ document.addEventListener('click', event => {
     case 'sound':
       sounds.unlock();
       return changeState(current => { current.settings.sound = !current.settings.sound; });
+    case 'workspace': return workspaceDialog();
+    case 'focus-note': return focusNoteDialog(button.dataset.day, button.dataset.id);
+    case 'calendar-export': return calendarDialog();
     case 'quick-focus': return quickFocusDialog();
     case 'import-tasks': return importDialog();
     case 'add': return taskDialog(Number(button.dataset.category) || 0);

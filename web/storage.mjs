@@ -5,11 +5,13 @@ import {
 } from './model.mjs';
 import { defaultCategories, emptyCloudState, freshTopThree } from './tasks.mjs';
 
+import { homeViews } from './workspace.mjs';
+import { noteLimit } from './focus-notes.mjs';
 import { decodeDayPlans } from './plans.mjs';
 
 export const storageKey = 'habitica-pomodoro-web:v2';
 export const legacyKey = 'habitica-pomodoro-web:v1';
-export const schemaVersion = 3; // Same atomic key. Older clients reject the newer version before writing.
+export const schemaVersion = 4; // Same atomic key. Older clients reject the newer version before writing.
 
 const isObject = value => value !== null && typeof value === 'object' && !Array.isArray(value);
 const text = value => typeof value === 'string' ? value : '';
@@ -23,7 +25,7 @@ const dayMap = (raw, decode) => isObject(raw) ? Object.fromEntries(Object.entrie
 
 export function freshState() {
   return {
-    version: schemaVersion, settings: normalizeSettings(), timer: idleTimer(), topThree: freshTopThree(),
+    version: schemaVersion, homeView: null, settings: normalizeSettings(), timer: idleTimer(), topThree: freshTopThree(),
     histogram: {}, plans: {}, dailyBlocks: {}, blockHistory: {}, plants: {}, reminders: { sprint: '' },
   };
 }
@@ -34,6 +36,9 @@ export function decodeSession(raw) {
   const minutes = count(raw.minutes);
   if (!text(raw.id) || !text(raw.taskId) || !text(raw.title) || minutes <= 0) return null;
   const session = { id: raw.id, taskId: raw.taskId, title: raw.title, minutes, startedAt: Number.isFinite(raw.startedAt) ? raw.startedAt : 0 };
+  for (const key of ['outcome', 'nextStep']) {
+    if (text(raw[key]).trim()) session[key] = raw[key].trim().slice(0, noteLimit);
+  }
   if (text(raw.planId)) session.planId = raw.planId;
   return session;
 }
@@ -138,7 +143,8 @@ export function decodeState(raw) {
   if (!isObject(raw) || parts.some(part => raw[part] !== undefined && !isObject(raw[part]))) throw new Error('Invalid stored state');
   const settings = normalizeSettings(raw.settings);
   const state = {
-    version: schemaVersion, settings, timer: decodeTimer(raw.timer, settings), topThree: decodeTopThree(raw.topThree),
+    version: schemaVersion, homeView: typeof raw.homeView === 'string' && Object.hasOwn(homeViews, raw.homeView) ? raw.homeView : null,
+    settings, timer: decodeTimer(raw.timer, settings), topThree: decodeTopThree(raw.topThree),
     plans: dayMap(raw.plans, decodeDayPlans), histogram: dayMap(raw.histogram, decodeDay), dailyBlocks: dayMap(raw.dailyBlocks, decodeDaily),
     blockHistory: dayMap(raw.blockHistory, decodeBlockEntries), plants: dayMap(raw.plants, decodePlants),
     reminders: { sprint: text(raw.reminders?.sprint) },

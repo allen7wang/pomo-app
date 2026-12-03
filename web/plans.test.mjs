@@ -94,7 +94,7 @@ test('planning survives rename, task deletion and block reconfiguration', () => 
   assert.deepEqual([row.title, row.range, row.estimate, row.actual], ['整理提纲', '22:00–01:00', 2, 1]);
 });
 
-test('v2 history remains unchanged on read; first new write uses schema 3', () => {
+test('v2 history remains unchanged on read; first new write uses schema 4', () => {
   const { state, task } = fixture();
   const raw = structuredClone(state);
   raw.version = 2;
@@ -110,7 +110,7 @@ test('v2 history remains unchanged on read; first new write uses schema 3', () =
   savePlan(loaded.state, start, { day, taskId: task.id, block: 1, estimate: 1, previousId: null });
   assert.equal(planResults(loaded.state, day)[0].actual, 0, 'pre-plan sessions remain ordinary focus history');
   saveState(storage, loaded.state);
-  assert.equal(JSON.parse(stored).version, 3);
+  assert.equal(JSON.parse(stored).version, 4);
   assert.deepEqual(loadState(storage).state, loaded.state);
 });
 
