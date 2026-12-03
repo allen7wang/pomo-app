@@ -9,8 +9,9 @@ import {
   moveTaskToToday, pendingCount, removeTask, renameCategory, setTaskTitle, toggleTask, unfinishedTasks,
 } from './tasks.mjs';
 import {
-  chronologicalSessions, duration, earliestDate, focusReview, historySummary, nextPage, pageEnd, pageForDate, reviewRanges, summarizeTasks, taskHistory,
+  chronologicalSessions, comparePeriods, duration, earliestDate, focusReview, historySummary, nextPage, pageEnd, pageForDate, reviewRanges, summarizeTasks, taskHistory,
 } from './review.mjs';
+import { importTasks, previewImport } from './task-import.mjs';
 import { startQuickFocus } from './quick-focus.mjs';
 import { applyBlockTemplate, blockTemplates, templateRanges } from './block-templates.mjs';
 import { blockBudgets, planResults, recommendPlanBlock, removePlan, savePlan } from './plans.mjs';
@@ -34,12 +35,17 @@ const weekdayOf = key => weekdays[new Date(`${key}T12:00:00Z`).getUTCDay()];
 const dialog = $('#dialog');
 const views = ['focus', 'tasks', 'review', 'habitica'];
 const sounds = createSounds({ pageURL: document.baseURI });
-const qishi = createAmbient({ presets: Array.isArray(catalog.presets) ? catalog.presets : [], pageURL: document.baseURI, createAudio: () => new Audio() });
+const qishi = createAmbient({ presets: Array.isArray(catalog.presets) ? catalog.presets : [], pageURL: document.baseURI, createAudio: () => new Audio(),
+  onFallback(preset, preview) {
+    if (preview) announce(preset ? '场景音轨不可用，正在试听本地轻柔底噪。' : '本地环境音无法播放。');
+    else showScene(preset);
+  },
+});
 const budgets = new Map();
 const remindedBlocks = new Set();
 let selectedTask = '';
-let refreshPlanPreview;
-let review = { history: null, range: 7, page: null, day: null, sessions: 0, dayTasks: false, tasks: false };
+let refreshDialogPreview;
+let review = { compare: false, history: null, range: 7, page: null, day: null, sessions: 0, dayTasks: false, tasks: false };
 let lastCalendar = '';
 let lastTimer = '';
 let lastClock = '';
@@ -147,7 +153,7 @@ function ambientIntent(current = state, running = current.timer.phase === 'POMOD
 function showScene(preset) {
   const label = $('#qishi-scene');
   label.hidden = !preset?.name;
-  label.textContent = preset?.name ? `栖时 · ${preset.name}` : '';
+  label.textContent = preset?.name ? `${preset.local ? '本地合成' : '栖时'} · ${preset.name}` : '';
 }
 
 function syncAudio() {
@@ -462,7 +468,7 @@ function renderTasks(day, plans) {
     <button class="icon-button" type="button" data-action="delete-unfinished" data-id="${escape(task.id)}" data-key="${key}" data-category="${category}" aria-label="删除 ${escape(task.title)}">${icon('trash')}</button></li>`;
   }).join('');
   const pending = connected ? pendingCount(store, connection.owner) : 0;
-  $('#task-actions').innerHTML = `${connected ? `<button class="button button-quiet" type="button" data-action="sync" ${syncBusy ? 'disabled' : ''}>${icon('sync')} ${syncBusy ? '同步中…' : '同步 Habitica'}</button>` : ''}<button class="button button-primary" type="button" data-action="add" data-category="0">${icon('plus')} 添加任务</button>`;
+  $('#task-actions').innerHTML = `${writable ? '<button class="button button-quiet" type="button" data-action="import-tasks">粘贴清单</button>' : ''}${connected ? `<button class="button button-quiet" type="button" data-action="sync" ${syncBusy ? 'disabled' : ''}>${icon('sync')} ${syncBusy ? '同步中…' : '同步 Habitica'}</button>` : ''}<button class="button button-primary" type="button" data-action="add" data-category="0">${icon('plus')} 添加任务</button>`;
   const syncNotice = connected && (pending || syncMessage)
     ? `<p class="notice sync-notice" role="status">${pending ? `本机有 ${pending} 项修改待同步到 Habitica。` : ''}${escape(syncMessage)}</p>` : '';
   const budgetRows = blockBudgets(state.settings, plans).filter(budget => budget.planned > 0).map(({ index, planned, target }) =>
@@ -535,6 +541,20 @@ function metric(value, caption) {
   return `<div class="metric"><strong>${value}</strong><small>${caption}</small></div>`;
 }
 
+function periodComparison(report) {
+  const { previous, changes } = comparePeriods(report, state);
+  const signed = n => n > 0 ? `+${n}` : String(n);
+  const rows = [['minutes', '专注分钟'], ['pomodoros', '完成番茄'], ['activeDays', '专注天数']].map(([key, label]) =>
+    `<tr><th scope="row">${label}</th><td>${previous.totals[key]}</td><td>${report.totals[key]}</td><td>${signed(report.totals[key] - previous.totals[key])}</td></tr>`).join('');
+  return `<section id="period-comparison"><h3 class="section-title">与上一周期对比</h3>
+    <p class="muted">上期 ${previous.startKey} 至 ${previous.endKey}<br>本期 ${report.startKey} 至 ${report.endKey}</p>
+    <table class="compare-table"><thead><tr><th>指标</th><th>上期</th><th>本期</th><th>变化</th></tr></thead><tbody>${rows}</tbody></table>
+    ${previous.totals.activeDays ? '' : '<p class="muted">上期没有已完成的专注记录。</p>'}
+    <h4>任务用时变化</h4>${changes.length ? `<ul class="task-list">${changes.slice(0, 5).map(task =>
+      `<li class="task-row"><span class="task-name">${escape(task.title)}</span><span>上期 ${task.before} → 本期 ${task.now}（${signed(task.now - task.before)} 分钟）</span></li>`).join('')}</ul>
+      <p class="muted">按分钟变化的绝对值列出前五项，仅统计关联任务的专注。</p>` : '<p class="muted">两个周期内没有用时发生变化的任务。</p>'}</section>`;
+}
+
 function renderReview(today) {
   const end = review.page ? pageEnd(review.page, review.range) : today;
   const report = focusReview(review.range, end, state);
@@ -562,7 +582,9 @@ function renderReview(today) {
   $('#review-body').innerHTML = `<div class="stats-grid"><div class="panel"><small>专注时长</small><strong>${duration(report.totals.minutes)}</strong></div><div class="panel"><small>完成番茄</small><strong>${report.totals.pomodoros}</strong></div><div class="panel"><small>专注天数</small><strong>${report.totals.activeDays} 天</strong></div></div>
     <article class="panel later-panel"><div class="panel-heading"><h2>专注趋势</h2><div class="review-range" aria-label="复盘范围">${ranges}</div></div>
       <div class="period-nav"><button class="icon-button" type="button" data-action="page-back" aria-label="上一个日期区间" ${canPageBack ? '' : 'disabled'}>${icon('left')}</button><span>${report.startKey} 至 ${report.endKey}</span><button class="icon-button" type="button" data-action="page-next" aria-label="下一个日期区间" ${review.page ? '' : 'disabled'}>${icon('right')}</button>${review.page ? '<button class="text-button" type="button" data-action="page-today">回到今天</button>' : ''}</div>
-      ${report.hasRecords ? `${chart(report.days, day?.key ?? '')}<p class="muted">按完成的专注分钟计，点选日期查看当日明细。</p>` : empty('这段时间还没有专注记录', '所选日期内没有番茄、时间块或种植记录。', 'review')}</article>
+      ${report.hasRecords ? `${chart(report.days, day?.key ?? '')}<p class="muted">按完成的专注分钟计，点选日期查看当日明细。</p>` : empty('这段时间还没有专注记录', '所选日期内没有番茄、时间块或种植记录。', 'review')}
+      <button type="button" class="button button-quiet" data-action="compare" aria-expanded="${review.compare}">${review.compare ? '收起周期对比' : '对比上一周期'}</button>
+      ${review.compare ? periodComparison(report) : ''}</article>
     ${detail}
     ${recorded.length ? `<article class="panel later-panel"><div class="panel-heading"><h2>有记录的日期</h2><span class="badge">${recorded.length} 天</span></div><ul class="task-list">${recorded.map(item => `<li><button type="button" class="day-row" data-action="review-day" data-day="${item.key}" aria-pressed="${item.key === day?.key}"><span>${item.key.slice(5).replace('-', '/')} ${weekdayOf(item.key)}</span><small>${item.pomodoros} 个番茄 · ${item.minutes} 分钟${item.completedBlocks ? ` · 达标 ${item.completedBlocks} 块` : ''}</small></button></li>`).join('')}</ul></article>` : ''}
     <article class="panel later-panel" id="range-task-history"><div class="panel-heading"><h2 id="range-task-heading" tabindex="-1">任务用时</h2><span class="badge">${report.startKey.slice(5)} 至 ${report.endKey.slice(5)}</span></div>${rangeTaskDetails(report)}</article>
@@ -584,7 +606,7 @@ function renderData() {
   const plans = planResults(state, day);
   renderFocus(now, day, today, plans);
   renderTasks(day, plans);
-  refreshPlanPreview?.();
+  refreshDialogPreview?.();
   renderReview(today);
   for (const bar of document.querySelectorAll('.bar')) bar.style.height = `${bar.dataset.height}%`;
 }
@@ -631,8 +653,9 @@ function showDialog(title, fields, submit, handleSubmit, { wide = false } = {}) 
 
 dialog.addEventListener('close', () => {
   sounds.stopPreview();
+  qishi.stopPreview();
   if (!dialog.open) {
-    refreshPlanPreview = null;
+    refreshDialogPreview = null;
     dialog.replaceChildren();
   }
 });
@@ -692,7 +715,7 @@ function settingsDialog() {
       ${checkbox('sound', '播放结束提示音（计时卡片上可快速静音）', s.sound)}
       <div class="radio-line" role="radiogroup" aria-label="环境音来源"><label class="inline-field"><input type="radio" name="ambientSource" value="qishi" ${s.ambientSource === 'qishi' ? 'checked' : ''}> 栖时随机场景</label><label class="inline-field"><input type="radio" name="ambientSource" value="custom" ${s.ambientSource === 'custom' ? 'checked' : ''}> 自定义环境音</label></div>
       <label>环境音（自定义）<span class="sound-line">${soundSelect('ambientSound', s.ambientSound, ambientOptions)}${volume('ambientSoundVolume', s.ambientSoundVolume)}<button class="button button-quiet" type="button" data-action="preview-sound" data-sound="ambient">试听</button></span></label>
-      <p class="muted">环境音只在专注时循环，暂停、休息或放弃时停止。栖时每个番茄随机一个场景，不与上一个重复；试听最多 8 秒。</p></fieldset>
+      <p class="muted">环境音只在专注时循环，暂停、休息或放弃时停止。栖时每个番茄随机一个场景，场景音轨均无法读取时使用随包的轻柔底噪。也可在自定义环境音中直接选择。</p></fieldset>
     <fieldset><legend>Habitica 番茄打分</legend>
       ${checkbox('pomoHabitPlus', '完成番茄时给 Pomodoro 习惯加分', s.pomoHabitPlus)}${checkbox('pomoSetHabitPlus', '完成一组时给 Pomodoro Combo! 加分', s.pomoSetHabitPlus)}
       ${checkbox('pomoHabitMinus', '中途放弃时扣分', s.pomoHabitMinus)}${checkbox('breakExtentionFails', '休息延长超时扣分', s.breakExtentionFails)}
@@ -731,6 +754,8 @@ function previewSound(kind) {
   const form = dialog.querySelector('form');
   if (!form) return;
   sounds.unlock();
+  sounds.stopPreview();
+  qishi.stopPreview();
   const value = name => form.elements[name]?.value;
   if (kind === 'ambient' && form.elements.ambientSource.value === 'qishi') {
     const preset = qishi.preview(Number(value('ambientSoundVolume')));
@@ -820,7 +845,7 @@ function planDialog({ key: day, id: taskId }) {
     updateBudget();
     form.elements.block.focus();
   });
-  refreshPlanPreview = updateBudget;
+  refreshDialogPreview = updateBudget;
   updateBudget();
 }
 
@@ -863,6 +888,38 @@ function quickFocusDialog() {
     update();
     if (picker.value) form.elements.minutes.focus();
   }
+}
+
+function importDialog() {
+  const day = logicalDayKey(state.settings, Date.now());
+  const options = state.topThree.categoryNames.map((name, i) => `<option value="${i}">${escape(name)}</option>`).join('');
+  let expected = [];
+  showDialog('粘贴任务清单', `<label>导入到<select name="category">${options}</select></label>
+    <label>每行一件任务<textarea name="lines" rows="5" maxlength="16000" required></textarea></label>
+    <p class="muted">同一分类中的重复项会跳过。导入后按普通每日任务管理。有账号连接时，这些任务也可随其他任务同步。</p>
+    <div id="import-preview" aria-live="polite"></div>`, '导入预览中的任务', async values => {
+    const draft = { day, category: Number(values.get('category')), text: values.get('lines'), expected };
+    await changeState((current, now) => importTasks(current, now, draft), { requireSave: true });
+  });
+  const form = dialog.querySelector('form');
+  const update = () => {
+    const button = form.querySelector('[type=submit]');
+    const panel = form.querySelector('#import-preview');
+    try {
+      const rows = previewImport(state.topThree, day, Number(form.elements.category.value), form.elements.lines.value);
+      expected = rows.filter(row => !row.reason).map(row => row.title);
+      panel.innerHTML = rows.length ? `<strong>将导入 ${expected.length} 项 · 跳过 ${rows.length - expected.length} 项</strong>
+        <ul class="import-rows">${rows.map(row => `<li>${escape(row.title)} <small>${row.reason || '将导入'}</small></li>`).join('')}</ul>` : '';
+    } catch (error) {
+      panel.textContent = error.message;
+      expected = [];
+    }
+    button.disabled = !expected.length;
+  };
+  form.addEventListener('input', update);
+  refreshDialogPreview = update;
+  update();
+  form.elements.lines.focus();
 }
 
 function taskDialog(category, existing) {
@@ -1160,6 +1217,7 @@ document.addEventListener('click', event => {
       sounds.unlock();
       return changeState(current => { current.settings.sound = !current.settings.sound; });
     case 'quick-focus': return quickFocusDialog();
+    case 'import-tasks': return importDialog();
     case 'add': return taskDialog(Number(button.dataset.category) || 0);
     case 'check': case 'edit': case 'delete': case 'delete-unfinished': case 'carry': case 'focus': return changeTask(action, button.dataset);
     case 'plan-edit': return planDialog(button.dataset);
@@ -1182,6 +1240,10 @@ document.addEventListener('click', event => {
     case 'export-tasks': return exportCsv(true);
     case 'clear-stats': return confirm('清空番茄统计', '清空所有日期的番茄数、专注分钟和任务用时。任务、时间块和种植记录会保留。此操作不可撤销。', '清空番茄统计', () => changeState(current => clearHistogram(current)));
     case 'clear-blocks': return confirm('清空块记录与植物', '清空所有日期的时间块进度、达标记录和种植。番茄统计和每日任务会保留。此操作不可撤销。', '清空块记录', () => changeState(current => clearBlockHistory(current)));
+    case 'compare':
+      review.compare = !review.compare;
+      renderData();
+      return $('[data-action="compare"]').focus();
     case 'range':
       review = { ...review, history: null, range: Number(button.dataset.range), page: null, day: null, sessions: 0 };
       renderData();

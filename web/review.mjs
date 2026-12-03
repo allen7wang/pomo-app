@@ -112,6 +112,20 @@ export function focusReview(range, end, records) {
   };
 }
 
+/** Adjacent, equal-length windows on the same completion-day calendar as the main report. */
+export function comparePeriods(report, records) {
+  const previous = focusReview(report.days.length, addDays(report.startKey, -1), records);
+  const tasks = new Map(previous.tasks.map(task => [task.id, {
+    id: task.id, title: task.title, before: task.minutes, now: 0,
+  }]));
+  for (const task of report.tasks) {
+    tasks.set(task.id, { id: task.id, title: task.title, before: tasks.get(task.id)?.before ?? 0, now: task.minutes });
+  }
+  const changes = [...tasks.values()].filter(task => task.now !== task.before)
+    .sort((a, b) => Math.abs(b.now - b.before) - Math.abs(a.now - a.before) || a.id.localeCompare(b.id));
+  return { previous, changes };
+}
+
 export function earliestDate(records) {
   const keys = [...new Set([records.histogram, records.dailyBlocks, records.blockHistory, records.plants, records.plans ?? {}].flatMap(Object.keys))].sort();
   return keys.find(key => parseDayKey(key) && reviewDay(key, records).hasRecords) ?? null;

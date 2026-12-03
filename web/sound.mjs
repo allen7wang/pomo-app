@@ -1,5 +1,5 @@
 // End sounds and the single-track ambient loop. Only files packaged in ./audio are offered.
-export const soundLabel = name => ({ None: '无', Chime: '合成提示音' })[name] ?? name.replace(/\.mp3$/, '');
+export const soundLabel = name => ({ None: '无', Chime: '合成提示音', 'Soft Noise.wav': '轻柔底噪（本地合成）' })[name] ?? name.replace(/\.mp3$/, '');
 
 export function soundURL(name, pageURL) {
   return new URL(`audio/${encodeURIComponent(name)}`, pageURL).href;

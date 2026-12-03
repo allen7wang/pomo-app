@@ -1,3 +1,6 @@
+import { soundURL } from './sound.mjs';
+
+const localSound = { id: 'soft-noise', name: '轻柔底噪', local: true };
 export const audioDirectory = '../qishi-meditation-web/audio/';
 const lastKey = 'habitica-pomodoro-web:qishi-last';
 
@@ -19,13 +22,13 @@ export function audioURL(file, pageURL) {
   return new URL(`${audioDirectory}${encodeURIComponent(file)}`, pageURL).href;
 }
 
-export function createAmbient({ presets, pageURL, createAudio, remember, recall }) {
+export function createAmbient({ presets, pageURL, createAudio, remember, recall, onFallback = () => {} }) {
   let players = [];
   let scene = null;
   let sessionId = null;
   let pending = false;
   let paused = false;
-  let generation = 0;
+  let sceneVolume = 0;
   let previewPlayers = [];
   let previewTimer = 0;
   const memory = remember ?? (id => { try { sessionStorage.setItem(lastKey, id); } catch { /* private mode */ } });
@@ -39,29 +42,37 @@ export function createAmbient({ presets, pageURL, createAudio, remember, recall 
     }
   }
 
-  function playTracks(tracks, volume, owner, gen, isPreview) {
-    const created = [];
-    for (const track of tracks) {
+  function playTracks(tracks, volume, owner, isPreview) {
+    const failed = new Set();
+    function attach(url, ratio, local) {
       const audio = createAudio();
       audio.preload = 'auto';
-      audio.trackVolume = track.volume;
-      audio.volume = trackGain(track.volume, volume);
-      audio.addEventListener('ended', () => {
-        if (generation !== gen || !owner.includes(audio)) return;
-        try { audio.currentTime = 0; } catch { /* not seekable yet */ }
-        if (isPreview || !paused) audio.play().catch(() => {});
-      });
-      audio.src = audioURL(track.file, pageURL);
+      audio.loop = true;
+      audio.trackVolume = ratio;
+      audio.volume = trackGain(ratio, isPreview ? volume : sceneVolume);
       owner.push(audio);
-      created.push(audio);
-      audio.play().catch(() => {});
+      audio.addEventListener('error', () => {
+        if (!owner.includes(audio) || (isPreview ? previewPlayers : players) !== owner) return;
+        if (local) {
+          if (!isPreview) scene = null;
+          onFallback(null, isPreview);
+          return;
+        }
+        failed.add(audio);
+        if (failed.size !== tracks.length) return;
+        release(owner.splice(0));
+        if (!isPreview) scene = localSound;
+        onFallback(localSound, isPreview);
+        attach(soundURL('Soft Noise.wav', pageURL), 100, true);
+      });
+      audio.src = url;
+      if (isPreview || !paused) audio.play().catch(() => {});
     }
-    return created;
+    for (const track of tracks) attach(audioURL(track.file, pageURL), track.volume, false);
   }
 
   function stopScene() {
-    generation += 1;
-    release(players);
+    release(players.splice(0));
     players = [];
     scene = null;
     sessionId = null;
@@ -70,16 +81,22 @@ export function createAmbient({ presets, pageURL, createAudio, remember, recall 
   }
 
   function startScene(volume) {
+    sceneVolume = volume;
     const preset = randomPreset(presets, remembered());
     if (!preset) return null;
     stopScene();
-    const gen = generation;
     scene = preset;
     paused = false;
     pending = true;
-    playTracks(preset.tracks, volume, players, gen, false);
+    playTracks(preset.tracks, volume, players, false);
     memory(preset.id);
     return preset;
+  }
+
+  function stopPreview() {
+    clearTimeout(previewTimer);
+    release(previewPlayers.splice(0));
+    previewPlayers = [];
   }
 
   return {
@@ -103,13 +120,17 @@ export function createAmbient({ presets, pageURL, createAudio, remember, recall 
       return null;
     },
     reconcile(intent) {
+      sceneVolume = intent.volume;
       if (!intent.enabled || intent.phase !== 'focus') return stopScene();
       if (intent.running) {
         if (pending || sessionId === intent.sessionId) {
           sessionId = intent.sessionId;
           pending = false;
+          for (const audio of players) {
+            audio.volume = trackGain(audio.trackVolume, intent.volume);
+            if (paused) audio.play().catch(() => {});
+          }
           paused = false;
-          for (const audio of players) audio.volume = trackGain(audio.trackVolume, intent.volume);
           return scene;
         }
         return startScene(intent.volume);
@@ -125,22 +146,18 @@ export function createAmbient({ presets, pageURL, createAudio, remember, recall 
       return null;
     },
     setVolume(volume) {
+      sceneVolume = volume;
       for (const audio of players) audio.volume = trackGain(audio.trackVolume, volume);
     },
     preview(volume) {
-      clearTimeout(previewTimer);
-      release(previewPlayers);
-      previewPlayers = [];
+      stopPreview();
       const preset = randomPreset(presets, null);
       if (!preset) return null;
-      const gen = generation;
-      playTracks(preset.tracks, volume, previewPlayers, gen, true);
-      previewTimer = setTimeout(() => {
-        release(previewPlayers);
-        previewPlayers = [];
-      }, 4000);
+      playTracks(preset.tracks, volume, previewPlayers, true);
+      previewTimer = setTimeout(stopPreview, 4000);
       return preset;
     },
+    stopPreview,
     stop() { stopScene(); },
   };
 }

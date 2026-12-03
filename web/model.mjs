@@ -1,6 +1,6 @@
 // Business rules shared with the native apps (Android PomodoroViewModel / Apple PomodoroEngine).
 // Record shapes follow the native JSON files; every function takes `now` so tests can pin time.
-export const appVersion = '3.7.0';
+export const appVersion = '3.8.0';
 
 export const phaseLabels = {
   IDLE: '准备就绪', POMODORO: '专注', BREAK: '短休息', LONG_BREAK: '长休息',
@@ -8,7 +8,7 @@ export const phaseLabels = {
 };
 export const breakChoices = [1, 5, 15, 30];
 export const soundOptions = ['None', 'Chime', ...Array.from({ length: 9 }, (_, i) => `Sound${i + 1}.mp3`), 'clockTicking.mp3'];
-export const ambientOptions = ['None', 'Ambient Clock.mp3', 'Ambient Rain.mp3', 'Ambient Crickets.mp3', 'Ambient Birds.mp3'];
+export const ambientOptions = ['None', 'Soft Noise.wav', 'Ambient Clock.mp3', 'Ambient Rain.mp3', 'Ambient Crickets.mp3', 'Ambient Birds.mp3'];
 export const limits = {
   pomoDurationMins: [1, 120], breakDuration: [1, 60], longBreakDuration: [1, 120], breakExtention: [0, 30],
   pomoSetNum: [1, 12], blockCount: [1, 24], blockPomoCount: [1, 12], blockReminderMinutes: [1, 60],
