@@ -23,6 +23,18 @@ export function validateState(value) {
   return normalized;
 }
 
+// Formats 2 and 3 predate plans and/or the workspace landing preference.
+// Fill only the documented missing fields, then enforce the same exact
+// normalization check; no existing record or unknown field may disappear.
+export function upgradeStoredState(value) {
+  if (!object(value)) throw new Error('番时记录格式无效');
+  if (value.version === schemaVersion) return validateState(value);
+  if (![2, 3].includes(value.version)) throw new Error('番时记录版本不受支持');
+  const additions = value.version === 2 ? { plans: {}, homeView: null } : { homeView: null };
+  if (Object.keys(additions).some(key => Object.hasOwn(value, key))) throw new Error('番时旧版字段不一致');
+  return validateState({ ...value, ...additions, version: schemaVersion });
+}
+
 export function importOriginal(value) {
   if (!object(value) || value.format !== 'pomo-identity-original' || value.version !== 1) {
     throw new Error('不是番时原始记录备份');
@@ -35,7 +47,7 @@ export function importOriginal(value) {
   for (const raw of Object.values(records)) {
     if (raw !== null && (typeof raw !== 'string' || !object(JSON.parse(raw)))) throw new Error('原始记录格式无效');
   }
-  if(records[storageKey]!==null)validateState(JSON.parse(records[storageKey]));
+  if(records[storageKey]!==null)upgradeStoredState(JSON.parse(records[storageKey]));
   if(records[legacyKey]!==null&&!isLegacyState(JSON.parse(records[legacyKey])))throw new Error('旧版资料需要人工检查');
   const loaded = loadState({getItem: key => records[key] ?? null});
   if (!loaded.writable) throw new Error(loaded.notice);

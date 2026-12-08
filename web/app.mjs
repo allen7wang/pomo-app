@@ -25,6 +25,7 @@ import { createSounds, soundLabel } from './sound.mjs';
 import catalog from './qishi_presets.json' with { type: 'json' };
 import { createAmbient } from './qishi.mjs';
 import { openIdentitySession } from './identity-session.mjs';
+import { upgradeStoredState } from './identity-state.mjs';
 
 const $ = selector => document.querySelector(selector);
 const icon = name => `<svg class="icon" aria-hidden="true"><use href="#i-${name}"/></svg>`;
@@ -80,8 +81,10 @@ function updateAccountStatus(message) {
 }
 
 function adopt(envelope) {
-  identityEnvelope = envelope;
-  state = structuredClone(envelope.state);
+  // Apply the lossless known-schema migration before touching account state.
+  const upgraded = upgradeStoredState(envelope.state);
+  identityEnvelope = { ...envelope, state: upgraded };
+  state = structuredClone(upgraded);
 }
 
 async function refreshIdentity() {
