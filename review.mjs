@@ -19,6 +19,21 @@ export function chronologicalSessions(sessions) {
   return [...sessions].sort((a, b) => Math.max(0, b.startedAt) - Math.max(0, a.startedAt) || (a.id < b.id ? -1 : a.id > b.id ? 1 : 0));
 }
 
+// Keep the completion day recorded in the histogram, including for overnight sessions.
+export function taskHistory(report, taskId) {
+  const task = report.tasks.find(item => item.id === taskId);
+  if (!task) return null;
+  const days = [];
+  for (const day of report.days) {
+    const sessions = day.taskSessions.filter(session => session.taskId === taskId);
+    if (sessions.length) days.push({
+      key: day.key, minutes: sessions.reduce((sum, session) => sum + session.minutes, 0),
+      sessions: chronologicalSessions(sessions),
+    });
+  }
+  return { ...task, days: days.reverse() };
+}
+
 function blocks(daily, history, plants) {
   const progress = daily?.blockProgress ?? [];
   const goals = daily?.blockGoals ?? [];
@@ -59,7 +74,7 @@ function reviewDay(key, records) {
     trees: dayBlocks.reduce((sum, block) => sum + block.trees, 0),
     wilted: dayBlocks.reduce((sum, block) => sum + block.wilted, 0),
   };
-  day.hasRecords = day.pomodoros > 0 || day.minutes > 0 || dayBlocks.length > 0 || taskSessions.length > 0;
+  day.hasRecords = day.pomodoros > 0 || day.minutes > 0 || dayBlocks.length > 0 || taskSessions.length > 0 || Boolean(records.plans?.[key]?.length);
   return day;
 }
 
@@ -97,13 +112,37 @@ export function focusReview(range, end, records) {
   };
 }
 
+/** Adjacent, equal-length windows on the same completion-day calendar as the main report. */
+export function comparePeriods(report, records) {
+  const previous = focusReview(report.days.length, addDays(report.startKey, -1), records);
+  const tasks = new Map(previous.tasks.map(task => [task.id, {
+    id: task.id, title: task.title, before: task.minutes, now: 0,
+  }]));
+  for (const task of report.tasks) {
+    tasks.set(task.id, { id: task.id, title: task.title, before: tasks.get(task.id)?.before ?? 0, now: task.minutes });
+  }
+  const changes = [...tasks.values()].filter(task => task.now !== task.before)
+    .sort((a, b) => Math.abs(b.now - b.before) - Math.abs(a.now - a.before) || a.id.localeCompare(b.id));
+  return { previous, changes };
+}
+
 export function earliestDate(records) {
-  const keys = [...new Set([records.histogram, records.dailyBlocks, records.blockHistory, records.plants].flatMap(Object.keys))].sort();
+  const keys = [...new Set([records.histogram, records.dailyBlocks, records.blockHistory, records.plants, records.plans ?? {}].flatMap(Object.keys))].sort();
   return keys.find(key => parseDayKey(key) && reviewDay(key, records).hasRecords) ?? null;
 }
 
 /** An earlier window counted from a fixed anchor day, so it does not slide across midnight. */
 export const pageEnd = (page, range) => addDays(page.anchor, page.offset * range);
+
+/** Locate a date in a window anchored to today, using calendar days rather than local elapsed hours.
+ *  null denotes the rolling current window; undefined denotes an invalid or unavailable date.
+ */
+export function pageForDate(target, today, range, earliest = today) {
+  if (!parseDayKey(target) || !parseDayKey(today) || !parseDayKey(earliest) ||
+      target < earliest || target > today || !reviewRanges.includes(range)) return undefined;
+  const offset = Math.floor((Date.parse(today) - Date.parse(target)) / (86_400_000 * range));
+  return offset ? { anchor: today, offset: -offset } : null;
+}
 
 export function nextPage(page, range, today) {
   const next = { ...page, offset: page.offset + 1 };
