@@ -21,7 +21,7 @@ function state(settings = {}) {
   return value;
 }
 
-test('version is one constant', () => assert.equal(appVersion, '3.11.0-rc.1'));
+test('version is one constant', () => assert.equal(appVersion, '3.12.0-rc.1'));
 
 test('shared logical-day scenarios match the native fixtures', () => {
   const parity = process.env.PARITY_DIR ? new URL(`file://${process.env.PARITY_DIR.replace(/\/?$/, '/')}`) : new URL('../parity/', import.meta.url);

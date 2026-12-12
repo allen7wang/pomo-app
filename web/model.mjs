@@ -1,6 +1,6 @@
 // Business rules shared with the native apps (Android PomodoroViewModel / Apple PomodoroEngine).
 // Record shapes follow the native JSON files; every function takes `now` so tests can pin time.
-export const appVersion = '3.11.0-rc.1';
+export const appVersion = '3.12.0-rc.1';
 
 export const phaseLabels = {
   IDLE: '准备就绪', POMODORO: '专注', BREAK: '短休息', LONG_BREAK: '长休息',

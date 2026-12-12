@@ -109,23 +109,56 @@ export function summarize(state) {
   };
 }
 
-// Equal totals can hide changes to task text, dates, notes and review snapshots.
-// Count local dates with at least one record that will be replaced or removed.
-export function replacementImpact(before, after) {
-  const changed = (a,b) => JSON.stringify(a) !== JSON.stringify(b);
-  const affected = pairs => {
-    const keys = new Set();
-    for (const [from,to] of pairs) {
-      for (const [key, value] of Object.entries(from)) if (changed(value,to[key])) keys.add(key);
+// Compare only dates and categories. Titles, notes and identifiers stay out of the preview.
+const dayFields = {history:'任务', plans:'排期', histogram:'专注和笔记', dailyBlocks:'时间块',
+  blockHistory:'达标记录', plants:'种植'};
+const weekFields = {weeklyDrafts:'周计划',weeklyImprovement:'周目标和复盘'};
+const field = (state, key) => key === 'history' ? state.topThree.history : state[key];
+const different = (a,b) => JSON.stringify(a) !== JSON.stringify(b);
+
+export function changedDates(before, after) {
+  function compare(fields) {
+    const rows = new Map();
+    for (const [key, label] of Object.entries(fields)) {
+      const target = field(after, key);
+      for (const [date, value] of Object.entries(field(before, key))) {
+        if (!different(value, target[date])) continue;
+        if (!rows.has(date)) rows.set(date, []);
+        rows.get(date).push((Object.hasOwn(target, date) ? '变更' : '移除') + label);
+      }
     }
-    return keys.size;
-  };
-  const days = affected([[before.topThree.history,after.topThree.history],
-    ...['histogram','plans','dailyBlocks','blockHistory','plants'].map(k => [before[k],after[k]])]);
-  const weeks = affected(['weeklyDrafts','weeklyImprovement'].map(k => [before[k],after[k]]));
-  const settings = changed(before.settings,after.settings) || before.homeView !== after.homeView ||
-    changed(before.topThree.categoryNames,after.topThree.categoryNames);
-  return {days,weeks,settings};
+    return [...rows].sort(([a],[b]) => b.localeCompare(a));
+  }
+  return {days:compare(dayFields), weeks:compare(weekFields)};
+}
+
+export function replacementImpact(before, after, changes = changedDates(before, after)) {
+  const settings = different(before.settings,after.settings) || before.homeView !== after.homeView ||
+    different(before.topThree.categoryNames,after.topThree.categoryNames);
+  return {days:changes.days.length, weeks:changes.weeks.length, settings};
+}
+
+// The file has already passed checksum and schema validation in readFile().
+export function inspectFile(snapshot, file, now) {
+  const source = file.data, local = snapshot.state;
+  const today = logicalDayKey(local.settings, now);
+  const weeks = Object.keys(source.weeklyDrafts).sort().map(key => {
+    const present = Object.hasOwn(local.weeklyDrafts, key);
+    const status = present ? (different(pickWeeks(local,[key]), pickWeeks(source,[key])) ? '本机版本不同' : '本机已有')
+      : addDays(key,6) >= today ? '尚未结束' : '可补回';
+    return {key, status, rows:source.weeklyDrafts[key].rows.length, reviews:source.weeklyImprovement[key]?.reviews.length ?? 0};
+  });
+  return {weeks, free:52-count(local.weeklyDrafts), totals:file.kind === 'workspace' ? summarize(source) : null};
+}
+
+export function previewWeeks(snapshot, file, now, selected) {
+  const {weeks,free} = inspectFile(snapshot,file,now);
+  const available = new Set(weeks.filter(w => w.status === '可补回').map(w => w.key));
+  requireThat(selected.length && new Set(selected).size === selected.length && selected.every(k=>available.has(k)),
+    '请选择已结束且本机没有的周。');
+  requireThat(selected.length <= free, '剩余周计划名额不足，请减少勾选。');
+  const plan = preview(snapshot, {kind:'weeks', data:pickWeeks(file.data, selected)}, now);
+  return {...plan, pastOnly:true};
 }
 
 export function capture(storage) {
@@ -236,6 +269,10 @@ export function preview(snapshot, file, now, remove = false) {
 export function commitTransfer(storage, snapshot, plan, now) {
   requireThat(snapshot.current === storage.getItem(storageKey) && snapshot.legacy === storage.getItem(legacyKey),
     '预览后本机记录已变化，请重新打开「数据与备份」核对。');
+  if (plan.pastOnly) {
+    const today = logicalDayKey(snapshot.state.settings, now);
+    requireThat(plan.keys.every(k => addDays(k,6)<today), '任务日已变化，请重新预览。');
+  }
   if (plan.action === 'remove') {
     const eligible = pastWeeks(snapshot.state, now);
     requireThat(plan.keys.every(k => eligible.includes(k)), '任务日已变化，请重新预览。');
