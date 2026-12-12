@@ -3,10 +3,10 @@ import test from 'node:test';
 import { readFileSync } from 'node:fs';
 import { createAmbient } from './qishi.mjs';
 
-function fixture() {
+function fixture(localOnly = false) {
   const made = [], notices = [];
   const engine = createAmbient({
-    presets: [{ id: 'first', name: '合成样本', tracks: [{ file:'a.mp3', volume:50 },{ file:'b.mp3', volume:40 }] }],
+    localOnly, presets: [{ id: 'first', name: '合成样本', tracks: [{ file:'a.mp3', volume:50 },{ file:'b.mp3', volume:40 }] }],
     pageURL: 'http://127.0.0.1/habitica-pomodoro-web/', remember() {}, recall() {},
     onFallback(scene, preview) { notices.push([scene?.id, preview]); },
     createAudio() {
@@ -22,6 +22,20 @@ function fixture() {
   });
   return { made, notices, engine };
 }
+
+test('standalone audio uses only the packaged synthetic loop even with an upstream catalog', () => {
+  const { made, engine } = fixture(true);
+  const run = { enabled:true, running:true, phase:'focus', sessionId:'test', volume:.5 };
+  assert.equal(engine.prepare(run).local,true);
+  engine.reconcile(run);
+  assert.equal(engine.preview(.25).local,true);
+  assert.equal(made.length,2);
+  assert.ok(made.every(a => a.src.endsWith('/audio/Soft%20Noise.wav')));
+  assert.deepEqual(made.map(a => a.volume),[.5,.25]);
+  engine.stopPreview();
+  engine.stop();
+  assert.ok(made.every(a => !a.src));
+});
 
 test('all failed tracks fall back only once, preserve pause/volume, and stop with the focus', () => {
   const { made, notices, engine } = fixture();

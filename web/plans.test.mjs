@@ -94,11 +94,11 @@ test('planning survives rename, task deletion and block reconfiguration', () => 
   assert.deepEqual([row.title, row.range, row.estimate, row.actual], ['整理提纲', '22:00–01:00', 2, 1]);
 });
 
-test('v2 history remains unchanged on read; first new write uses schema 4', () => {
+test('v2 history remains unchanged on read; first new write uses schema 6', () => {
   const { state, task } = fixture();
   const raw = structuredClone(state);
   raw.version = 2;
-  delete raw.plans;
+  delete raw.plans; delete raw.weeklyDrafts; delete raw.weeklyImprovement;
   raw.histogram[day] = { pomodoros: 1, minutes: 25, taskSessions: [{ id: 'old', taskId: task.id, title: task.title, minutes: 25, startedAt: start }] };
   let stored = JSON.stringify(raw);
   const storage = { getItem: k => k === storageKey ? stored : null, setItem: (k,v) => { assert.equal(k, storageKey); stored = v; } };
@@ -110,7 +110,7 @@ test('v2 history remains unchanged on read; first new write uses schema 4', () =
   savePlan(loaded.state, start, { day, taskId: task.id, block: 1, estimate: 1, previousId: null });
   assert.equal(planResults(loaded.state, day)[0].actual, 0, 'pre-plan sessions remain ordinary focus history');
   saveState(storage, loaded.state);
-  assert.equal(JSON.parse(stored).version, 4);
+  assert.equal(JSON.parse(stored).version, 6);
   assert.deepEqual(loadState(storage).state, loaded.state);
 });
 

@@ -1,7 +1,7 @@
 import assert from 'node:assert/strict';
 import test from 'node:test';
 import { logicalDayKey, normalizeSettings, rangeLabel } from './model.mjs';
-import { blockBudgets, recommendPlanBlock, removePlan, savePlan } from './plans.mjs';
+import { blockBudgets, periodPlanReview, recommendPlanBlock, removePlan, savePlan } from './plans.mjs';
 import { freshState } from './storage.mjs';
 import { addTask } from './tasks.mjs';
 
@@ -101,4 +101,24 @@ test('stale edits of the same assignment are rejected even when its reserved bud
   savePlan(state, now, draft(b, 1, 1)); // different block does not invalidate a's preview
   savePlan(state, now, latest);
   assert.equal(state.plans[day][0].estimate, 4);
+});
+
+test('period plan review compares original plan dates with exact matched completions only through cutoff',()=>{
+  const state=freshState();
+  const row=(id,taskId,estimate)=>({id,taskId,estimate,title:'合成',block:0,range:'08:00–10:00'});
+  const session=(id,planId,taskId)=>({id,planId,taskId,minutes:25});
+  state.plans={'2026-11-30':[row('old','t',3)],'2026-12-01':[row('p1','a',2)],'2026-12-03':[row('p2','b',1)]};
+  state.histogram={
+    '2026-12-01':{taskSessions:[session('s1','p1','a'),session('free',null,'a'),session('mismatch','p1','b'),session('old','old','t')]},
+    '2026-12-02':{taskSessions:[session('s2','p1','a'),session('s2','p1','a'),session('premature','p2','b')]},
+    '2026-12-04':{taskSessions:[session('later','p2','b')]},
+  };
+  const before=structuredClone(state);
+  const report=periodPlanReview(state,'2026-12-01','2026-12-03');
+  assert.deepEqual([report.count,report.estimated,report.actual,report.minutes,report.reached,report.noLinkedFocus],[2,3,2,50,1,1]);
+  assert.deepEqual(report.rows.map(r=>[r.day,r.actual]),[['2026-12-01',2],['2026-12-03',0]]);
+  assert.equal(periodPlanReview(state,'2026-12-01','2026-12-04').actual,3);
+  assert.equal(periodPlanReview(state,'2026-12-05','2026-12-07').count,0);
+  assert.throws(()=>periodPlanReview(state,'x','2026-12-07'),/无效/);
+  assert.deepEqual(state,before);
 });

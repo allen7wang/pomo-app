@@ -102,3 +102,32 @@ export function planResults(state, day) {
   }
   return rows.sort((a, b) => a.block - b.block);
 }
+
+/** Period estimates grouped by original plan day, actuals only through window end.
+ * Session matching uses plan AND task ID; unrelated time is never assigned to a plan.
+ * A record with a finish on a later day can appear in a subsequent review but not an earlier cutoff.
+ */
+export function periodPlanReview(state, start, end) {
+  if (!parseDayKey(start) || !parseDayKey(end) || start > end) throw new Error('无效复盘范围。');
+  const rows = Object.entries(state.plans ?? {}).filter(([day])=>parseDayKey(day) && day>=start && day<=end)
+    .sort(([a],[b])=>a.localeCompare(b)).flatMap(([day, plans])=>plans.map(plan=>({...plan,day,actual:0,minutes:0})));
+  const byId = new Map();
+  for (const row of rows) {
+    if (!byId.has(row.id)) byId.set(row.id, []);
+    byId.get(row.id).push(row);
+  }
+  const seen = new Set();
+  for (const [day, record] of Object.entries(state.histogram ?? {}).sort(([a],[b])=>a.localeCompare(b))) {
+    if (!parseDayKey(day) || day>end) continue;
+    for (const session of record.taskSessions ?? []) {
+      const eligible=(byId.get(session.planId) ?? []).filter(row=>row.taskId===session.taskId && row.day<=day);
+      if (!session.id || seen.has(session.id) || eligible.length!==1) continue;
+      seen.add(session.id);
+      eligible[0].actual++;
+      eligible[0].minutes+=session.minutes;
+    }
+  }
+  return {count:rows.length,estimated:rows.reduce((n,r)=>n+r.estimate,0),actual:rows.reduce((n,r)=>n+r.actual,0),
+    minutes:rows.reduce((n,r)=>n+r.minutes,0),noLinkedFocus:rows.filter(r=>r.actual===0).length,
+    reached:rows.filter(r=>r.actual>=r.estimate).length,rows};
+}

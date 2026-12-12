@@ -7,11 +7,12 @@ import { defaultCategories, emptyCloudState, freshTopThree } from './tasks.mjs';
 
 import { homeViews } from './workspace.mjs';
 import { noteLimit } from './focus-notes.mjs';
+import { decodeWeeks,decodeImprovements } from './weekly-workspace.mjs';
 import { decodeDayPlans } from './plans.mjs';
 
 export const storageKey = 'habitica-pomodoro-web:v2';
 export const legacyKey = 'habitica-pomodoro-web:v1';
-export const schemaVersion = 4; // Same atomic key. Older clients reject the newer version before writing.
+export const schemaVersion = 6; // Same atomic key. Older clients reject the newer version before writing.
 
 const isObject = value => value !== null && typeof value === 'object' && !Array.isArray(value);
 const text = value => typeof value === 'string' ? value : '';
@@ -26,7 +27,7 @@ const dayMap = (raw, decode) => isObject(raw) ? Object.fromEntries(Object.entrie
 export function freshState() {
   return {
     version: schemaVersion, homeView: null, settings: normalizeSettings(), timer: idleTimer(), topThree: freshTopThree(),
-    histogram: {}, plans: {}, dailyBlocks: {}, blockHistory: {}, plants: {}, reminders: { sprint: '' },
+    histogram: {}, plans: {}, weeklyDrafts:{}, weeklyImprovement:{}, dailyBlocks: {}, blockHistory: {}, plants: {}, reminders: { sprint: '' },
   };
 }
 
@@ -145,10 +146,11 @@ export function decodeState(raw) {
   const state = {
     version: schemaVersion, homeView: typeof raw.homeView === 'string' && Object.hasOwn(homeViews, raw.homeView) ? raw.homeView : null,
     settings, timer: decodeTimer(raw.timer, settings), topThree: decodeTopThree(raw.topThree),
-    plans: dayMap(raw.plans, decodeDayPlans), histogram: dayMap(raw.histogram, decodeDay), dailyBlocks: dayMap(raw.dailyBlocks, decodeDaily),
+    plans: dayMap(raw.plans, decodeDayPlans), weeklyDrafts:decodeWeeks(raw.weeklyDrafts), histogram: dayMap(raw.histogram, decodeDay), dailyBlocks: dayMap(raw.dailyBlocks, decodeDaily),
     blockHistory: dayMap(raw.blockHistory, decodeBlockEntries), plants: dayMap(raw.plants, decodePlants),
     reminders: { sprint: text(raw.reminders?.sprint) },
   };
+  state.weeklyImprovement=decodeImprovements(raw.weeklyImprovement,state.weeklyDrafts);
   if (isObject(raw.legacy)) state.legacy = { sessions: stringList(raw.legacy.sessions), tasks: stringList(raw.legacy.tasks) };
   return state;
 }

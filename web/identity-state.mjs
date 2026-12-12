@@ -29,8 +29,8 @@ export function validateState(value) {
 export function upgradeStoredState(value) {
   if (!object(value)) throw new Error('番时记录格式无效');
   if (value.version === schemaVersion) return validateState(value);
-  if (![2, 3].includes(value.version)) throw new Error('番时记录版本不受支持');
-  const additions = value.version === 2 ? { plans: {}, homeView: null } : { homeView: null };
+  if (![2, 3, 4, 5].includes(value.version)) throw new Error('番时记录版本不受支持');
+  const additions = {...(value.version === 2 ? {plans:{},homeView:null,weeklyDrafts:{}} : value.version===3 ? {homeView:null,weeklyDrafts:{}} : value.version===4 ? {weeklyDrafts:{}} : {}),weeklyImprovement:{}};
   if (Object.keys(additions).some(key => Object.hasOwn(value, key))) throw new Error('番时旧版字段不一致');
   return validateState({ ...value, ...additions, version: schemaVersion });
 }

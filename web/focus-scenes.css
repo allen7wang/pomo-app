@@ -1,0 +1,181 @@
+/* Shared artwork for the timer, live preview and miniature options. */
+body[data-focus-scene="forest"], [data-scene-art="forest"] {
+  --scene-art: url('./dusk.svg');
+  --scene-base: #164839;
+  --scene-face: #113e38bb;
+  --scene-accent: #d5f597;
+}
+body[data-focus-scene="lake"], [data-scene-art="lake"] {
+  --scene-art: url('./scene-lake.svg');
+  --scene-base: #133f4d;
+  --scene-face: #123949e0;
+  --scene-accent: #ffe3a5;
+  --scene-hover: #fff2cd;
+  --scene-ink: #123341;
+  --scene-control: #123646e8;
+  --scene-control-hover: #22566a;
+  --scene-text: #fff9ec;
+  --scene-muted: #f9f5e9;
+  --scene-tick: #ffe3a59c;
+}
+body[data-focus-scene="night"], [data-scene-art="night"] {
+  --scene-art: url('./scene-night.svg');
+  --scene-base: #111935;
+  --scene-face: #121b3fdb;
+  --scene-accent: #c4ddff;
+  --scene-hover: #e1ecff;
+  --scene-ink: #162449;
+  --scene-control: #1e2c54eb;
+  --scene-control-hover: #33477b;
+  --scene-text: #f8faff;
+  --scene-muted: #e4ecff;
+  --scene-tick: #ccdcff99;
+}
+
+.timer-top { container-type: inline-size; flex-wrap: wrap; }
+.timer-top [data-action="scene"], .timer-top #immerse {
+  width: auto;
+  min-height: 36px;
+  padding: 5px 10px;
+  margin-left: 0;
+}
+.timer-top [data-action="scene"] { margin-left: auto; }
+@container (max-width: 348px) {
+  .timer-top :is(h2, .button-glass) .icon { display: none; }
+  .timer-top :is([data-action="scene"], #immerse) { padding-inline: 8px; min-width: 44px; }
+  .timer-top h2 { font-size: 14px; }
+}
+@container (max-width: 260px) {
+  .timer-top .timer-state { order: 1; width: 100%; }
+}
+
+body:is([data-focus-scene="lake"], [data-focus-scene="night"]) .timer-card {
+  --lime: var(--scene-accent);
+  color: var(--scene-text);
+  background: var(--scene-base);
+}
+body.immersed[data-focus-scene] { background: var(--scene-base); }
+body:not([data-focus-scene="forest"])[data-focus-scene] .timer-pattern {
+  background-image: var(--scene-art);
+}
+body:not([data-focus-scene="forest"])[data-focus-scene] .timer-pattern::after { content: none; }
+:where(body[data-focus-scene="lake"], body[data-focus-scene="night"]) .timer-card :is(.timer-state, .timer-foot, .phase-switch span, .phase-switch button, .qishi-scene),
+:where(body[data-focus-scene="lake"], body[data-focus-scene="night"]) .timer-card #clock-caption { color: var(--scene-muted); }
+:where(body[data-focus-scene="lake"], body[data-focus-scene="night"]) .timer-card .clock-face::before {
+  background: var(--scene-face);
+  box-shadow: 0 0 54px #0a1a3447;
+}
+:where(body[data-focus-scene="lake"], body[data-focus-scene="night"]) .timer-card .clock-face::after {
+  background: repeating-conic-gradient(var(--scene-tick) 0 .6deg, transparent .6deg 6deg);
+}
+:where(body[data-focus-scene="lake"], body[data-focus-scene="night"]) .timer-card .clock-progress { stroke: var(--scene-accent); }
+:where(body[data-focus-scene="lake"], body[data-focus-scene="night"]) .timer-card .timer-state[data-running]::before {
+  background: var(--scene-accent);
+  box-shadow: 0 0 9px var(--scene-accent);
+}
+:where(body[data-focus-scene="lake"], body[data-focus-scene="night"]) .timer-card .button-lime,
+:where(body[data-focus-scene="lake"], body[data-focus-scene="night"]) .timer-card .phase-switch button[aria-pressed="true"] {
+  background: var(--scene-accent);
+  color: var(--scene-ink);
+}
+:where(body[data-focus-scene="lake"], body[data-focus-scene="night"]) .timer-card .button-lime:hover { background: var(--scene-hover); }
+
+body:is([data-focus-scene="lake"], [data-focus-scene="night"]) .timer-card :is(.button-glass, .phase-switch, .task-picker select) {
+  color: var(--scene-text);
+  background: var(--scene-control);
+  border-color: #ffffff47;
+}
+body:is([data-focus-scene="lake"], [data-focus-scene="night"]) .timer-card .button-glass:hover {
+  background: var(--scene-control-hover);
+}
+:where(body[data-focus-scene="lake"], body[data-focus-scene="night"]) .timer-card .task-picker option { background: var(--scene-base); color: white; }
+
+/* The native dialog already supplies a sticky header, footer and focus trap. */
+#dialog:has(.scene-picker) { width: min(500px, calc(100% - 24px)); }
+#dialog:has(.scene-picker)::backdrop { backdrop-filter: none; background: #0c1a285c; }
+.scene-picker { padding-top: .4rem; }
+.scene-preview, .scene-sample {
+  display: grid;
+  place-items: center;
+  position: relative;
+  background: var(--scene-base) center / 100% 100% no-repeat var(--scene-art);
+}
+.scene-preview { height: clamp(132px, 26dvh, 208px); border-radius: 14px; }
+.scene-preview span {
+  display: grid;
+  place-items: center;
+  height: 70%;
+  min-width: 0;
+  aspect-ratio: 1;
+  background: var(--scene-face);
+  color: #fff;
+  border-radius: 50%;
+  border: 2px solid var(--scene-accent);
+  font: 550 clamp(21px, 5dvh, 36px)/1 system-ui, sans-serif;
+  font-variant-numeric: tabular-nums;
+  letter-spacing: -.05em;
+}
+.scene-preview [data-long] { font-size: clamp(17px, 4dvh, 29px); }
+[data-focus-scene="forest"] .scene-preview::before, [data-scene-art="forest"]::before {
+  content: '';
+  position: absolute;
+  top: 52%;
+  left: 85%;
+  width: 6.6%;
+  aspect-ratio: 1;
+  border-radius: 50%;
+  background: #ffe6a6;
+  transform: translate(-50%, -50%);
+  clip-path: polygon(0 0, 100% 0, 100% 57%, 0 93%);
+}
+.scene-picker fieldset {
+  display: grid;
+  grid-template-columns: repeat(3, minmax(0, 1fr));
+  gap: 10px;
+  min-width: 0;
+  margin: 16px 0 0;
+  padding: 0;
+  border: none;
+}
+.scene-picker label {
+  min-width: 0;
+  cursor: pointer;
+  padding: 4px;
+  border: 1px solid var(--line);
+  border-radius: 12px;
+}
+.scene-picker label:hover { border-color: var(--green); }
+.scene-picker label:has(:checked) {
+  background: var(--mint);
+  border-color: var(--green);
+  box-shadow: inset 0 0 0 1px var(--green);
+}
+.scene-picker label:has(:focus-visible) { outline: 3px solid var(--green); outline-offset: 2px; }
+.scene-sample { aspect-ratio: 1.9; border-radius: 8px; }
+.scene-choice {
+  display: flex;
+  align-items: center;
+  justify-content: center;
+  gap: 6px;
+  padding: 9px 0 5px;
+  font-size: 14px;
+  font-weight: 600;
+}
+.scene-choice input { margin: 0; width: 15px; height: 15px; accent-color: var(--green); cursor: pointer; }
+.scene-status { font-size: 13px; color: var(--muted); margin: 12px 0; min-height: 3.3em; }
+.scene-picker .form-error:empty { display: none; }
+@media (max-width: 420px) {
+  .scene-picker fieldset { gap: 6px; }
+  .scene-picker label { padding: 3px; border-radius: 9px; }
+  .scene-choice { gap: 3px; font-size: 12px; }
+  .scene-choice input { width: 14px; height: 14px; }
+  .scene-sample { aspect-ratio: 1.4; border-radius: 6px; }
+}
+@media (max-width: 315px) {
+  .scene-choice { flex-direction: column; }
+}
+@media (max-height: 540px) {
+  .scene-preview { display: none; }
+  .scene-picker fieldset { margin-top: 0; }
+  .scene-status { min-height: 0; }
+}

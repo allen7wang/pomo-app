@@ -112,6 +112,24 @@ export function focusReview(range, end, records) {
   };
 }
 
+/** Completion-day rhythm, not a prediction: zero-record days count in the denominator. */
+export function focusRhythm(report) {
+  const weekdays = Array.from({length:7},(_,i)=>({weekday:i,days:0,activeDays:0,minutes:0}));
+  let longest = 0, streak = 0;
+  for (const day of report.days) {
+    const slot = weekdays[new Date(day.key+'T12:00:00Z').getUTCDay()];
+    const active = day.pomodoros > 0 || day.minutes > 0;
+    slot.days++;
+    slot.activeDays += Number(active);
+    slot.minutes += day.minutes;
+    streak = active ? streak + 1 : 0;
+    longest = Math.max(longest,streak);
+  }
+  return {longest,endingStreak:streak,weekdays:weekdays.map(row=>({
+    ...row, averageMinutes:row.days ? row.minutes/row.days : null,
+  }))};
+}
+
 /** Adjacent, equal-length windows on the same completion-day calendar as the main report. */
 export function comparePeriods(report, records) {
   const previous = focusReview(report.days.length, addDays(report.startKey, -1), records);

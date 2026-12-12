@@ -1,0 +1,63 @@
+/* Local backup and week management. This dialog never displays task titles. */
+#dialog:has(.data-center) { width: min(610px, calc(100% - 24px)); }
+.data-center { color: var(--ink); font-size: 14px; padding-bottom: 16px; }
+.data-center > .panel-heading {
+  position: sticky; top: 0; z-index: 2; background: var(--panel);
+  padding: 15px 0 12px; border-bottom: 1px solid var(--line);
+}
+.data-center :is(section, #transfer-preview:not(:empty)) { padding: 17px 0; border-bottom: 1px solid var(--line); }
+.data-center :is(h3, strong) { color: var(--ink); }
+.data-center h3 { font-size: 16px; }
+.data-center p { font-size: 13px; color: var(--muted); margin: 6px 0 12px; overflow-wrap: anywhere; }
+.data-center p.local-copy { margin: 14px 0 0; font-size: 12px; }
+.data-switch { display: flex; gap: 4px; background: #edf1eb; padding: 4px; border-radius: 12px; margin-top: 16px; }
+.data-switch button { flex: 1; color: var(--muted); background: transparent; padding: 10px 4px; border: 0; border-radius: 9px; }
+.data-switch button[aria-pressed=true] { color: var(--green); font-weight: 700; background: white; box-shadow: 0 1px 6px #173e311e; }
+.data-totals { display: grid; grid-template-columns: repeat(4, minmax(0, 1fr)); gap: 6px; border-radius: 16px;
+  background: linear-gradient(120deg,#163f39,#256453); color: #eef4ea; padding: 16px 8px; margin-top: 14px; text-align: center; font-size: 12px; }
+.data-totals strong { display: block; margin-bottom: 4px; font-size: 21px; overflow-wrap: anywhere; font-variant-numeric: tabular-nums; color: white; }
+.data-totals small { font-size: 12px; color: var(--lime); }
+.file-select { position: relative; display: flex; align-items: center; justify-content: center; gap: 6px; min-height: 56px; color: var(--green); font-weight: 600;
+  border-radius: 12px; background: #f5f8f2; border: 1px dashed #88a494; }
+.file-select:hover { background: var(--mint); }
+.file-select:focus-within { outline: 3px solid var(--green); outline-offset: 1px; }
+.file-select input { width: 100%; height: 100%; inset: 0; position: absolute; cursor: pointer; opacity: 0; }
+.data-center :is(.rollback, .consent, .archive-list label, .transfer-actions) { display: flex; gap: 10px; align-items: center; }
+.data-center .rollback { justify-content: space-between; padding: 10px 4px; font-size: 13px; }
+.data-center .transfer-actions { justify-content: flex-end; margin-top: 16px; }
+.archive-list { max-height: min(210px, 28dvh); margin: 0 0 14px; overflow: auto; }
+.archive-list label { flex-wrap: wrap; border-top: 1px solid var(--line); cursor: pointer; padding: 12px 3px; }
+.archive-list label:has(:checked) { background: #f0f7eb; }
+.archive-list small { color: var(--muted); margin-left: auto; }
+.data-center input[type=checkbox] { width: 18px; height: 18px; flex: none; accent-color: var(--green); margin: 0; }
+.data-center .consent { cursor: pointer; line-height: 1.5; }
+.date-list { display: flex; flex-wrap: wrap; gap: 5px; list-style: none; padding: 0; max-height: 9em; overflow: auto; }
+.date-list li, .no-weeks { background: #edf2ea; border-radius: 8px; color: var(--muted); padding: 7px 10px; font-size: 12px; }
+.transfer-compare { width: 100%; border-collapse: collapse; margin-bottom: 16px; font-variant-numeric: tabular-nums; }
+.transfer-compare th, .transfer-compare td { padding: 6px 10px; border-bottom: 1px solid var(--line); text-align: right; }
+.transfer-compare th { font-weight: 500; color: var(--muted); }
+.transfer-compare th:first-child { text-align: left; }
+.transfer-compare .changed { background: var(--mint); color: var(--green); font-weight: 700; }
+#transfer-preview { scroll-margin-top: 66px; }
+.transfer-impact { background: #fff4dd; color: #7b480f; border-radius: 10px; padding: 12px; margin: 0 0 10px; font-size: 13px; }
+.transfer-impact strong { display: block; margin: 4px 0; }
+.transfer-impact .text-button { text-decoration: underline; text-underline-offset: 3px; }
+.data-center .verified { color: var(--green); }
+#transfer-status { position: sticky; bottom: 0; background: #e8f4e5; border-radius: 10px; padding: 12px; margin: 12px 0 0; color: var(--green); }
+#transfer-status:empty { display: none; }
+.data-center .problem, #transfer-status.problem { background: #fff2df; color: #863709; padding: 14px; border-radius: 10px; }
+@media (max-width: 800px) {
+  #open-data span { position: absolute; clip-path: inset(100%); }
+  .topbar #workspace-setup { font-size: 0; gap: 0; }
+  .topbar #workspace-setup::after { content: '工作区'; font-size: 13px; }
+}
+@media (max-width: 440px) {
+  .data-totals { grid-template-columns: repeat(2, minmax(0,1fr)); gap: 14px; }
+  .data-totals strong { font-size: 18px; }
+  .data-center section .button { width: 100%; }
+  .archive-list label { font-size: 13px; }
+}
+@media (max-width: 385px) {
+  .brand strong span { display: none; }
+  .topbar .integration-actions { gap: 4px; }
+}

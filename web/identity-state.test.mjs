@@ -23,10 +23,10 @@ test('formats 2 and 3 preserve existing history, plans and workspace data throug
   state.histogram['2026-12-08'] = { pomodoros: 1, minutes: 25, weekday: 'Monday',
     taskSessions: [{ id: 'session-one', taskId: 'task-one', title: 'Focus', minutes: 25, startedAt: 1 }] };
   const two = { ...state, version: 2 };
-  delete two.plans; delete two.homeView;
+  delete two.plans; delete two.homeView; delete two.weeklyDrafts; delete two.weeklyImprovement;
   const planned = {...state, plans:{'2026-12-08':[{id:'plan-one',taskId:'task-one',title:'Focus',block:0,range:'04:00–07:00',estimate:1}]}};
   const three = { ...planned, version: 3 };
-  delete three.homeView;
+  delete three.homeView; delete three.weeklyDrafts; delete three.weeklyImprovement;
   for (const [original,expected] of [[two,state], [three,planned]]) {
     assert.deepEqual(upgradeStoredState(original), expected);
     assert.deepEqual(importOriginal(backup(JSON.stringify(original))), expected);
@@ -35,7 +35,7 @@ test('formats 2 and 3 preserve existing history, plans and workspace data throug
 
 test('old records with unknown or invalid data remain rejected rather than truncated', () => {
   const old = {...initialState(), version:2};
-  delete old.plans; delete old.homeView;
+  delete old.plans; delete old.homeView; delete old.weeklyDrafts; delete old.weeklyImprovement;
   assert.throws(() => upgradeStoredState({...old, unknownHistory:['keep-me']}));
   assert.throws(() => upgradeStoredState({...old, histogram:{bad:{minutes: -1}}}));
 });
