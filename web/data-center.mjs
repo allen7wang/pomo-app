@@ -1,7 +1,7 @@
 import { addDays, dayKey } from './model.mjs';
 import {
   capture, commitTransfer, makeFile, maxFileBytes, pastWeeks, preview, readFile,
-  replacementImpact, summarize, writeExclusive,
+  changedDates, inspectFile, previewWeeks, replacementImpact, summarize, writeExclusive,
 } from './local-transfer.mjs';
 
 const labels = {tasks:'每日任务', plans:'排期', minutes:'专注分钟', notes:'专注笔记', weeks:'周计划', reviews:'周复盘'};
@@ -18,11 +18,15 @@ const daySpan = key => {
 const num = value => value.toLocaleString('zh-CN');
 const same = (a, b) => a.current === b.current && a.legacy === b.legacy;
 function impactNotice(from, to) {
-  const {days, weeks, settings} = replacementImpact(from, to);
+  const changes = changedDates(from,to);
+  const {days, weeks, settings} = replacementImpact(from, to, changes);
   const affected = [days && days + ' 天的记录', weeks && weeks + ' 周的安排或复盘', settings && '工作区设置'].filter(Boolean);
   if (!affected.length) return '';
   return `<div class="transfer-impact">以下本机内容会被更改或移除，请先保留副本。
     <strong>${affected.join('、')}</strong>
+    ${days || weeks ? `<details id="transfer-details"><summary>查看受影响的日期</summary>
+      <ul class="date-list">${[...changes.days,...changes.weeks].map(([date,list])=>`<li>${date} · ${list.join('、')}</li>`).join('')}</ul>
+    </details>` : ''}
     <button type="button" class="text-button" id="backup-before-restore">下载当前工作区</button></div>`;
 }
 const summaryTable = (from, to) => {
@@ -126,7 +130,36 @@ export function openDataCenter({dialog, storage, download, ensureLocal, refresh,
     area.scrollIntoView({block:'start'});
   }
 
-  async function pick(file, remove) {
+  function inspect(file) {
+    const {weeks,free,totals} = inspectFile(current(),file,Date.now());
+    const area = control('#transfer-preview');
+    area.innerHTML = `<h3 tabindex="-1">${totals ? '工作区备份' : '周归档'} · 校验通过</h3>
+      <p class="verified">${new Date(file.savedAt).toLocaleString('zh-CN')} · 未写入本机</p>
+      <p>${totals ? Object.entries(labels).map(([key,label])=>label+' '+num(totals[key])).join(' · ') : '文件含 '+weeks.length+' 周计划及对应复盘。'}</p>
+      <p>校验可以发现文件损坏，无法确认来源。只从可信文件中提取材料。</p>
+      ${weeks.length ? `<h3>只补回已结束的周</h3><p>本机剩余 ${free} 个名额。保留同日起始的本机版本，不导入每日任务、专注记录和设置。</p>
+      <div class="archive-list" id="week-options">${weeks.map(w=>`<label>
+        <input type="checkbox" value="${w.key}" ${w.status !== '可补回' || !free ? 'disabled' : ''}>
+        <strong>${daySpan(w.key)}</strong><small>${w.rows} 项 · ${w.reviews} 次复盘 · ${w.status}</small></label>`).join('')}</div>
+      <button class="button button-primary" type="button" id="preview-weeks" disabled>预览勾选的周</button>` : '<p>文件没有周计划。</p>'}`;
+    const button = control('#preview-weeks');
+    if (button) {
+      const keys = () => [...area.querySelectorAll('#week-options input:checked')].map(box=>box.value);
+      control('#week-options').onchange = () => {
+        const n = keys().length;
+        button.disabled = n === 0 || n > free;
+        button.textContent = n ? '预览补回 ' + n + ' 周' : '预览勾选的周';
+        report(n>free ? '名额不足，请少选 '+(n-free)+' 周。' : '', n>free);
+      };
+      button.onclick = () => {
+        try { compare(previewWeeks(current(),file,Date.now(),keys()),file.savedAt); }
+        catch (error) { report(error.message,true); }
+      };
+    }
+    area.querySelector('h3').focus();
+  }
+
+  async function pick(file, remove, inspectOnly) {
     resetPreview();
     if (!file) return;
     const token = epoch;
@@ -135,6 +168,8 @@ export function openDataCenter({dialog, storage, download, ensureLocal, refresh,
       report('正在校验文件…');
       const data = await readFile(await file.text());
       if (!active() || token !== epoch) return;
+      report('');
+      if (inspectOnly) return inspect(data);
       const plan = preview(current(), data, Date.now(), remove);
       if (remove && selected.size && (plan.keys.length !== selected.size || plan.keys.some(k => !selected.has(k))))
         throw Error('归档文件和勾选的周不一致，请重新核对。');
@@ -146,7 +181,7 @@ export function openDataCenter({dialog, storage, download, ensureLocal, refresh,
   }
   function draw(tab) {
     epoch++;
-    const archive = tab === 'weeks';
+    const archive = tab === 'weeks', inspectOnly = tab === 'inspect';
     const summary = summarize(snapshot.state);
     const candidates = pastWeeks(snapshot.state, Date.now());
     const canUndo = undo && same(snapshot, undo.after);
@@ -158,7 +193,8 @@ export function openDataCenter({dialog, storage, download, ensureLocal, refresh,
     }).join('');
     root.innerHTML = `${header}
       <div class="data-switch" role="group" aria-label="数据管理方式">
-        <button type="button" data-transfer-tab="workspace" aria-pressed="${!archive}">备份与恢复</button>
+        <button type="button" data-transfer-tab="workspace" aria-pressed="${tab === 'workspace'}">备份与恢复</button>
+        <button type="button" data-transfer-tab="inspect" aria-pressed="${inspectOnly}">核验与提取</button>
         <button type="button" data-transfer-tab="weeks" aria-pressed="${archive}">整理周计划</button>
       </div>
       ${canUndo ? '<div class="rollback"><span>本页可撤销一次，刷新或改动后失效。</span><button class="text-button" id="transfer-undo" type="button">撤销上次更改</button></div>' : ''}
@@ -168,13 +204,13 @@ export function openDataCenter({dialog, storage, download, ensureLocal, refresh,
         <div><strong>${num(summary.notes)}</strong>专注笔记</div>
         <div><strong>${summary.weeks}<small> / 52</small></strong>已用周数</div>
       </div>
-      ${archive ? `<section><h3>选择已结束的周</h3><p>归档包含周目标、任务和复盘。下载并核对后可腾出周计划名额。导回时请用「备份与恢复」。</p>
+      ${inspectOnly ? '' : archive ? `<section><h3>选择已结束的周</h3><p>归档包含周目标、任务和复盘。下载并核对后可腾出周计划名额。导回时请用「备份与恢复」。</p>
         ${choices ? `<div class="archive-list">${choices}</div>` : '<p class="no-weeks">还没有已结束的周。当前周和未来计划会保留。</p>'}
         <button class="button button-primary" id="download-weeks" type="button" disabled></button></section>` :
         `<section><h3>备份本机工作区</h3><p>保存任务、排期、周计划、复盘、笔记、种植和常规设置。场景偏好与第三方设置留在本机。</p>
         <button type="button" class="button button-primary" id="download-workspace">${icon('download')} 下载备份</button></section>`}
-      <section><h3>${archive ? '核对归档后移出' : '从文件恢复'}</h3>
-      <p>${archive ? '选取已下载的周归档。只有与本机完全一致的周才能移出。' : '选取番时工作区备份或周归档，先核对差异，再决定是否写入。'}</p>
+      <section><h3>${inspectOnly ? '验证备份文件' : archive ? '核对归档后移出' : '从文件恢复'}</h3>
+      <p>${inspectOnly ? '只读检查工作区备份或周归档，可从文件中单独补回缺少的历史周。' : archive ? '选取已下载的周归档。只有与本机完全一致的周才能移出。' : '选取番时工作区备份或周归档，先核对差异，再决定是否写入。'}</p>
       <label class="file-select">${icon('plus')} ${archive ? '核对周归档' : '选择 JSON 文件'}<input type="file" id="transfer-file" accept=".json,application/json"></label>
       </section>
       <div id="transfer-preview"></div>
@@ -202,12 +238,12 @@ export function openDataCenter({dialog, storage, download, ensureLocal, refresh,
       }
       label();
       button.onclick = () => backup([...selected].sort()).catch(error => report(error.message, true));
-    } else control('#download-workspace').onclick = () => backup().catch(error => report(error.message, true));
+    } else if (!inspectOnly) control('#download-workspace').onclick = () => backup().catch(error => report(error.message, true));
     control('#transfer-file').onchange = event => {
       const input = event.target;
       const file = input.files[0];
       input.value = '';
-      void pick(file, archive);
+      void pick(file, archive, inspectOnly);
     };
     dialog.scrollTop = 0;
   }

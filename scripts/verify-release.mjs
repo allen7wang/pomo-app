@@ -327,6 +327,9 @@ try {
   assert.equal(await evaluate('Boolean(document.querySelector("#transfer-confirm"))'),false);
   await attachFile(backup);await fits('restore');await shot('restore');
   assert.match(await read('.transfer-impact'),/1 天的记录/);
+  await click('#transfer-details summary');
+  assert.match(await read('#transfer-details'), /变更任务/);
+  assert.doesNotMatch(await read('#transfer-details'), /本机保留的版本/);
   await click('#backup-before-restore');
   const extra=await until(async()=>(await readdir(work)).find(n=>n.startsWith('番时工作区-')&&n.endsWith('.json')&&n!==backup));
   assert.match(await readFile(join(work,extra),'utf8'),/本机保留的版本/);
@@ -349,6 +352,24 @@ try {
   await confirmData();await click(close);await enter();
   assert.deepEqual(await saved(),synthetic);assert.equal(await scene(),'forest');
   console.log('PASS empty workspace restore and device-local scene isolation');
+  const inspect='[data-transfer-tab=inspect]';
+  await click('#open-data');await click(inspect);await attachFile(backup);
+  await wait('document.querySelector("#preview-weeks")?.disabled');
+  assert.match(await read('#week-options'), /本机已有/);
+  assert.deepEqual(await saved(),synthetic);
+  await attachFile('broken.json');assert.match(await read('#transfer-status'),/校验失败/);
+  assert.equal(await evaluate('Boolean(document.querySelector("#preview-weeks"))'),false);
+  await click(close);await evaluate('localStorage.clear()');await enter();
+  await click('#open-data');await click(inspect);await attachFile(backup);await fits('inspect backup');
+  await click('#week-options input:not(:disabled)');await click('#preview-weeks');
+  assert.equal(await saved(),null);await confirmData();
+  const extracted=await saved();
+  assert.deepEqual(Object.keys(extracted.weeklyDrafts),[previous]);
+  assert.deepEqual(extracted.weeklyImprovement[previous],synthetic.weeklyImprovement[previous]);
+  assert.deepEqual(extracted.topThree.history,{});assert.deepEqual(extracted.histogram,{});
+  await click('#transfer-undo');await confirmData();assert.deepEqual((await saved()).weeklyDrafts,{});
+  await click(close);
+  console.log('PASS changed dates, read-only file validation, selective historical week restore and undo');
   // Exercise a real old save, a first edit, a downloaded backup, then an attempted
   // downgrade write. Only this run's disposable Chrome profile shares the origin.
   for (const previous of historical) {

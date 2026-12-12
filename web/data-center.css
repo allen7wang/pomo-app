@@ -61,3 +61,6 @@
   .brand strong span { display: none; }
   .topbar .integration-actions { gap: 4px; }
 }
+#transfer-details summary { cursor: pointer; margin: 8px 0; text-decoration: underline; }
+#week-options label { flex-wrap: wrap; }
+#week-options label:has(:disabled) { cursor: default; color: var(--muted); }

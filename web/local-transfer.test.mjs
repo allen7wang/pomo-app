@@ -6,7 +6,7 @@ import { addTask } from './tasks.mjs';
 import { savePlan } from './plans.mjs';
 import { parseWeeklyRows, saveWeekGoals, recordWeekReview, previewWeekReview } from './weekly-workspace.mjs';
 import { capture, commitTransfer, makeFile, maxFileBytes, pastWeeks, preview, readFile, summarize, replacementImpact,
-  reserveLocalSession, writeExclusive } from './local-transfer.mjs';
+  changedDates, inspectFile, previewWeeks, reserveLocalSession, writeExclusive } from './local-transfer.mjs';
 
 const now = new Date(2026,11,12,12,0).getTime();
 const today = logicalDayKey(freshState().settings,now);
@@ -193,4 +193,49 @@ test('a transfer cannot race a different tab holding a session lock', async()=>{
   await writeExclusive(locks,()=>writes++);
   assert.equal(writes,1);
   assert.throws(()=>writeExclusive(null,()=>writes++),/Web Locks/);
+});
+
+test('detail lists only existing dates changed or lost, with no task or note contents',async()=>{
+  const before=example(), after=structuredClone(before);
+  after.histogram[today].taskSessions[0].outcome='别的结果';
+  delete after.plans[today];
+  after.weeklyImprovement[earlier].goals=['私密目标'];
+  const changes=changedDates(before,after);
+  assert.deepEqual(changes,{days:[[today,['移除排期','变更专注和笔记']]],weeks:[[earlier,['变更周目标和复盘']]]});
+  assert.deepEqual(changedDates(freshState(),before),{days:[],weeks:[]});
+});
+
+test('read-only file inspection works on an identical backup and distinguishes changed weeks',async()=>{
+  const data=example(), storage=memory(data), original=storage.getItem(storageKey);
+  const full=await fileOf(data);
+  const same=inspectFile(capture(storage),full,now);
+  assert.deepEqual(same.totals,summarize(data));
+  assert.equal(same.weeks[0].status,'本机已有');
+  assert.equal(same.free,51);
+  full.data.weeklyImprovement[earlier].goals=['另一目标'];
+  assert.equal(inspectFile(capture(storage),full,now).weeks[0].status,'本机版本不同');
+  assert.equal(storage.getItem(storageKey),original);
+});
+
+test('recover only selected missing weeks from either file; protect local, future and stale records',async()=>{
+  const source=example(), extra=addDays(earlier,-7);
+  week(source,extra);
+  const target=memory(example()), snap=capture(target);
+  const full=await fileOf(source);
+  const archive=await readFile(await makeFile(capture(memory(source)),now,[earlier,extra]));
+  assert.equal(inspectFile(snap,archive,now).totals,null);
+  for(const file of [full,archive]){
+    for(const selection of [[],[extra,extra],[earlier],[today],[extra,earlier]])
+      assert.throws(()=>previewWeeks(snap,file,now,selection),/请选择/);
+    const plan=previewWeeks(snap,file,now,[extra]);
+    assert.deepEqual(plan.next.histogram,snap.state.histogram);
+    assert.deepEqual(plan.next.weeklyImprovement[earlier],snap.state.weeklyImprovement[earlier]);
+    assert.deepEqual(plan.next.weeklyImprovement[extra],source.weeklyImprovement[extra]);
+    assert.throws(()=>commitTransfer(target,snap,plan,now-15*86400000),/任务日/);
+    assert.equal(target.getItem(storageKey),snap.current);
+  }
+  const plan=previewWeeks(snap,full,now,[extra]);
+  commitTransfer(target,snap,plan,now);
+  assert.equal(summarize(loadState(target).state).reviews,2);
+  assert.throws(()=>commitTransfer(target,snap,plan,now),/变化/);
 });
