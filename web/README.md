@@ -166,6 +166,15 @@ rc_dir="$(node scripts/build-web-rc.mjs)"
 POMO_WEB="$rc_dir" node scripts/verify-release.mjs
 ```
 
+要同时验证历史工作区升级，在最后一条命令后加 `--upgrades`。例如，在 macOS 仓库根目录运行以下命令。
+
+```sh
+rc_dir="$(node scripts/build-web-rc.mjs)"
+CHROME_BIN="/Applications/Google Chrome.app/Contents/MacOS/Google Chrome" POMO_WEB="$rc_dir" node scripts/verify-release.mjs --upgrades
+```
+
+需有本地 Git 历史、tar 和 Chrome。脚本从固定提交提取 Web 3.2、3.8、3.9 的历史代码，使用临时浏览器配置，在同一回环来源生成合成记录、升级、下载并从空工作区恢复，再到对应旧页面尝试写入。缺少提交或记录不一致会使检查失败。详见[升级核对记录](../product-strategy/web-3.11-release-review.md#历史工作区升级与恢复)。
+
 ## 发布边界
 
 历史工作台运行包由 `web/` 复制到 `workbench-runtime` 根目录生成。本次仅在本机产出独立候选包，不更新旧运行分支。完整源码目录包含待核实的音效，公开分发前请先查阅发布审查。工作台入口为 `project-management/private-web` 的 `habitica-pomodoro-web`，由统一工作台的 Google 登录保护。所有资源使用相对路径，无需构建，也没有第三方前端依赖。

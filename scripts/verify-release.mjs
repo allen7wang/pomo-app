@@ -11,7 +11,8 @@ import { tmpdir } from 'node:os';
 import { fileURLToPath } from 'node:url';
 import { validateState } from '../web/identity-state.mjs';
 import { dayKey, addDays, weekdayName } from '../web/model.mjs';
-import { storageKey } from '../web/storage.mjs';
+import { schemaVersion, storageKey } from '../web/storage.mjs';
+import { historicalApps, createHistory } from './upgrade-fixtures.mjs';
 import { parseWeeklyRows, saveWeekGoals, recordWeekReview, previewWeekReview } from '../web/weekly-workspace.mjs';
 
 const work = await mkdtemp(join(tmpdir(),'pomo-rhythm-'));
@@ -32,6 +33,7 @@ const stop=async child => {
 try {
   const web=process.env.POMO_WEB || join(dirname(fileURLToPath(import.meta.url)),'../web');
   const base='/habitica-pomodoro-web/';
+  const historical = process.argv.includes('--upgrades') ? await historicalApps(work) : [];
   const types={'.mjs':'text/javascript','.js':'text/javascript','.json':'application/json','.html':'text/html','.css':'text/css','.svg':'image/svg+xml','.png':'image/png','.mp3':'audio/mpeg','.wav':'audio/wav','.ogg':'audio/ogg'};
   // The account fixture has no token or external service. It can only simulate a rejected save.
   const audioRequests=[];
@@ -48,9 +50,11 @@ try {
     if(path==='/auth/status'){res.writeHead(200,{'Content-Type':types['.json']});return res.end('{}');}
     if(path==='/'){res.writeHead(302,{Location:'/project-web-hub/'});return res.end();}
     if (path.includes('/qishi-meditation-web/') || path.endsWith('.mp3')) audioRequests.push(path);
-    const app=path.startsWith(base),root=app?web:hub;
-    if(!root||(!app&&!path.startsWith('/project-web-hub/'))){res.writeHead(404);return res.end();}
-    const name=decodeURIComponent(path.slice(app?base.length:'/project-web-hub/'.length))||'index.html';
+    const previous = historical.find(release => path.startsWith(release.path));
+    const app = path.startsWith(base), root = previous?.root ?? (app ? web : hub);
+    if(!root||(!app&&!previous&&!path.startsWith('/project-web-hub/'))){res.writeHead(404);return res.end();}
+    const prefix = previous?.path ?? (app ? base : '/project-web-hub/');
+    const name=decodeURIComponent(path.slice(prefix.length))||'index.html';
     const file=resolve(root,name),mime=types[extname(file)];
     try {
       if(!file.startsWith(resolve(root)+sep)||!mime)throw Error();
@@ -345,6 +349,50 @@ try {
   await confirmData();await click(close);await enter();
   assert.deepEqual(await saved(),synthetic);assert.equal(await scene(),'forest');
   console.log('PASS empty workspace restore and device-local scene isolation');
+  // Exercise a real old save, a first edit, a downloaded backup, then an attempted
+  // downgrade write. Only this run's disposable Chrome profile shares the origin.
+  for (const previous of historical) {
+    const openPrevious = async () => {
+      await call('Page.navigate', {url: url + previous.path});
+      await wait(`location.pathname === "${previous.path}" && document.querySelector("[data-version]")?.textContent === "v${previous.version}"`);
+    };
+    const raw = () => evaluate('localStorage.getItem(' + JSON.stringify(storageKey) + ')');
+    await evaluate('localStorage.clear()');
+    await openPrevious();
+    const old = await evaluate('(' + createHistory.toString() + ')()');
+    assert.equal(old.version, previous.schema);
+    const session = Object.values(old.histogram)[0].taskSessions[0];
+    if (previous.schema >= 3) assert.equal(session.planId, Object.values(old.plans)[0][0].id);
+    assert.equal(session.minutes, 1);
+    if (previous.schema === 4) assert.equal(session.nextStep, '核对引文');
+    const original = await raw();
+    assert.deepEqual(JSON.parse(original), old);
+    await enter();
+    assert.equal(await raw(), original, 'opening must not rewrite the old record');
+    await click('[data-action=settings]');await fill('[name=pomoDurationMins]', 2);
+    await click(submit);await closed();
+    // The only permitted differences are the single user edit and the new fields.
+    const expected = {homeView: null, plans: {}, ...old, version: schemaVersion, weeklyDrafts: {}, weeklyImprovement: {},
+      settings: {...old.settings, pomoDurationMins: 2}};
+    assert.deepEqual(await saved(), expected, 'first write after upgrade');
+    const priorFiles = new Set(await readdir(work));
+    await click('#open-data');await click('#download-workspace');
+    const file = await until(async() => (await readdir(work)).find(name =>
+      name.startsWith('番时工作区-') && name.endsWith('.json') && !priorFiles.has(name)));
+    await click(close);
+    await evaluate('localStorage.clear()');await enter();await click('#open-data');
+    await attachFile(file);await confirmData();await click(close);await enter();
+    assert.deepEqual(await saved(), expected, 'restore from downloaded file after reload');
+    const restored = await raw();
+    await openPrevious();
+    await wait('document.querySelector("#storage-error")?.textContent.includes("更新版本")');
+    assert.equal(await evaluate('import("./storage.mjs").then(m => m.loadState(localStorage).writable)'), false);
+    await click('[data-view=tasks]');await click('#task-actions [data-action=add]');
+    await fill('dialog [name=title]', '旧页面尝试写入');await click(submit);await closed();
+    assert.equal(await raw(), restored, 'old page must leave the newer record byte-identical');
+    await enter();assert.deepEqual(await saved(), expected);
+    console.log(`PASS ${previous.version} (format ${old.version}) → ${schemaVersion}, original bytes, edit, download, restore and read-only old page`);
+  }
   await call('Page.navigate',{url:url+base+'credits.html'});
   await wait('document.querySelector("#track-light-rain")');
   await fits('credits');
