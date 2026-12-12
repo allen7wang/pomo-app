@@ -42,7 +42,7 @@ test('opening v3 leaves stored bytes untouched, first save upgrades and malforme
   assert.equal(loaded.dirty, false);
   configureWorkspace(loaded.state, 'tasks', 'keep', loaded.state);
   saveState(storage, loaded.state);
-  assert.equal(JSON.parse(raw).version, 4);
+  assert.equal(JSON.parse(raw).version, 6);
   assert.equal(loadState(storage).state.histogram['2025-01-02'].minutes, 25);
   assert.equal(loadState(storage).state.homeView, 'tasks');
 });

@@ -1,0 +1,70 @@
+<svg xmlns="http://www.w3.org/2000/svg" width="100%" height="100%" aria-labelledby="title">
+  <title id="title">晨光湖畔 · 雾山、飞鸟与一叶风帆</title>
+  <defs>
+    <linearGradient id="sky" x2="0" y2="1">
+      <stop stop-color="#103448"/><stop offset=".38" stop-color="#41768a"/>
+      <stop offset=".72" stop-color="#acd0c7"/><stop offset="1" stop-color="#f2d6a3"/>
+    </linearGradient>
+    <radialGradient id="dawn">
+      <stop stop-color="#ffcf73"/><stop offset=".35" stop-color="#ffd99c" stop-opacity=".7"/>
+      <stop offset="1" stop-color="#ef9460" stop-opacity="0"/>
+    </radialGradient>
+    <linearGradient id="water" x2="0" y2="1">
+      <stop stop-color="#a6c5bc"/><stop offset=".18" stop-color="#538b92"/>
+      <stop offset=".61" stop-color="#215968"/><stop offset="1" stop-color="#103544"/>
+    </linearGradient>
+    <linearGradient id="shine" x2="0" y2="1">
+      <stop stop-color="#fff4b4" stop-opacity=".97"/><stop offset="1" stop-color="#ffd283" stop-opacity="0"/>
+    </linearGradient>
+    <path id="bird" d="M-21-7Q-8-7 0 2Q6-6 19-5Q7-3 0 7Q-9-4-21-7Z"/>
+    <path id="rush" d="M0 0Q3-46-9-90Q7-68 4 0Q10-56 29-67Q12-45 7 0ZM2-7Q-7-37-35-52Q-13-35 2-7"/>
+  </defs>
+  <svg width="100%" height="100%" viewBox="0 0 720 545" preserveAspectRatio="none">
+    <path fill="url(#sky)" d="M0 0H720V257H0Z"/>
+    <ellipse cx="633" cy="191" rx="245" ry="128" fill="url(#dawn)"/>
+    <g fill="#fff4cd" opacity=".35">
+      <path d="M495 164q26-7 39-4 17-11 47 0l75 4ZM19 146l45-6 41 6 85 3-135 1Z"/>
+      <path d="m560 175 76-2 39 2ZM614 137l64-5 42 4v3ZM0 191l61-6 50 5-111 2Z"/>
+    </g>
+    <g fill="#173e51">
+      <use href="#bird" transform="translate(87 161) rotate(-13) scale(.84)"/>
+      <use href="#bird" transform="translate(45 183) rotate(7) scale(.55)"/>
+      <use href="#bird" transform="translate(130 151) rotate(16) scale(.44)"/>
+      <use href="#bird" transform="translate(69 198) rotate(12) scale(.35)"/>
+    </g>
+  </svg>
+  <!-- A separate viewport keeps the sun circular at any timer aspect ratio. -->
+  <svg x="83.5%" y="28%" width="11%" height="14%" viewBox="0 0 100 100">
+    <circle fill="#ffefbf" opacity=".38" cx="50" cy="50" r="47"/>
+    <circle fill="#fffbd7" cx="50" cy="50" r="39"/>
+  </svg>
+  <svg width="100%" height="100%" viewBox="0 0 720 545" preserveAspectRatio="none">
+    <path fill="#73999c" d="M0 196q35 16 79 12l96-39 60 37 135-31 77 25 42-14 29 5 64-16 50 35 48 4 40-8v56H0Z"/>
+    <path fill="#537e88" d="M0 167q26 0 58 32t71 25l93-19 79 29 172-28 70 17 31-8 28 9 40-9 78-31v75H0Z"/>
+    <path fill="#bed5c6" opacity=".78" d="M0 218q204 18 367 8t353 2v32H0Z"/>
+    <path fill="#386779" d="M0 196q43 22 95 30l56 4 69 16h257l65-15 38 1 37 10 38-7 65-26v52H0Z"/>
+    <path fill="url(#water)" d="M0 249H720V545H0Z"/>
+    <path fill="url(#shine)" d="M609 249h57l-26 3 40 4-54 4 30 4-5 3 31 3-29 3 8 4-56 3 53 3 9 5-52 1 30 7-18 5 42 4-18 7-27 2 34 7-10 3 27 7-49 5 32 11-32 3 41 7-50 7 28 15-30 18-25-35 24-13-47-4 29-6-19-9 32-3-39-3 29-17-9-4 25-7-46-4 30-7-15-8 29-7-26-4 22-3Z"/>
+    <path fill="#204d61" d="M0 203q47 27 75 32l26 2 72 19 64 5H0ZM720 225l-37 14-36 4-35 9 108-1Z"/>
+    <path fill="#244d59" opacity=".34" d="M0 261h201l-73 8-45 18-53 11-30 23Zm720-9-78 5 78 14Z"/>
+    <g fill="none" stroke="#dbf5e7" stroke-linecap="round" opacity=".56">
+      <path d="M0 264h102m-48 4h66m-26 9h42m-124 6h25m97 9h52m-80 28h12m400-60h43m-25 9h35m31 4h78m-32 27h48m-94 15h23m-81 10h35m40 12h46"/>
+      <path stroke-width="2" opacity=".54" d="M8 314h72m43 27h29m-117 9h34m84 37h39m-132 3h39m395-31h42m49 17h94m-26 24h44"/>
+    </g>
+    <g transform="translate(643 318)">
+      <path fill="#153e4f" d="M-31-3Q-2 0 29-5l-10 9h-38Z"/>
+      <path fill="#153e4f" opacity=".5" d="M-16 7h33l6 3-31 1-8-4Zm3 7h24l-5 2h-19Z"/>
+      <path fill="#fff5d8" d="M-2-7v-48Q-5-36-25-9Z"/>
+      <path fill="#e99056" d="M1-7v-39Q19-29 21-10Z"/>
+      <path fill="#ffd195" d="M1-50v-5l12 2Z"/>
+      <path stroke="#244854" stroke-width="1.4" d="M0-1v-56"/>
+    </g>
+    <path fill="#153f4e" d="M0 385q60 18 92 53t145 35l95 72H0Zm720 35q-49 6-94 31t-215 54l-37 40h346Z"/>
+    <g fill="#123847">
+      <use href="#rush" transform="translate(20 423) scale(1.1)"/><use href="#rush" transform="translate(49 444) scale(.77)"/>
+      <use href="#rush" transform="translate(83 451) rotate(-18) scale(.63)"/><use href="#rush" transform="translate(113 471) scale(.56)"/>
+      <use href="#rush" transform="translate(703 467) rotate(-10) scale(1.17)"/><use href="#rush" transform="translate(674 474) rotate(-25) scale(.82)"/>
+      <path d="M0 407q64 49 171 70t233 32q161-3 316-65v101H0Z"/>
+    </g>
+  </svg>
+</svg>

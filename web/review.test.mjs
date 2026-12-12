@@ -7,7 +7,7 @@ const parity = process.env.PARITY_DIR ? new URL(`file://${process.env.PARITY_DIR
 const fixture = JSON.parse(readFileSync(new URL('focus_review.json', parity)));
 const { dayKey } = await import('./model.mjs');
 const { decodeState } = await import('./storage.mjs');
-const { chronologicalSessions, duration, earliestDate, focusReview, historySummary, nextPage, pageEnd, pageForDate, taskHistory } = await import('./review.mjs');
+const { chronologicalSessions, duration, earliestDate, focusReview, focusRhythm, historySummary, nextPage, pageEnd, pageForDate, taskHistory } = await import('./review.mjs');
 
 // Records go through the same lenient decoder the page uses.
 const records = data => decodeState({ histogram: data.histogram ?? {}, dailyBlocks: data.dailyBlocks ?? {}, blockHistory: data.blockHistory ?? {}, plants: data.plants ?? {} });
@@ -193,4 +193,21 @@ test('opening histories does not reorder stored sessions or change either report
   const after = focusReview(7, '2024-03-12', data);
   assert.equal(report.taskCsv, after.taskCsv);
   assert.equal(report.csv, after.csv);
+});
+
+
+test('focus rhythm distinguishes inactive days and uses whole-window weekday denominators',()=>{
+  const data = records({ histogram:{
+    '2024-03-04':{pomodoros:1,minutes:20}, '2024-03-05':{pomodoros:1,minutes:30},
+    '2024-03-11':{pomodoros:1,minutes:40}, '2024-03-12':{pomodoros:1,minutes:50},
+    '2024-03-13':{pomodoros:1,minutes:90},
+  } });
+  const report = focusReview(9,'2024-03-12',data), rhythm=focusRhythm(report);
+  assert.equal(rhythm.longest,2);
+  assert.equal(rhythm.endingStreak,2);
+  assert.deepEqual(rhythm.weekdays[1],{weekday:1,days:2,activeDays:2,minutes:60,averageMinutes:30});
+  assert.deepEqual(rhythm.weekdays[2],{weekday:2,days:2,activeDays:2,minutes:80,averageMinutes:40});
+  assert.equal(rhythm.weekdays[3].averageMinutes,0);
+  assert.equal(focusRhythm(focusReview(10,'2024-03-14',data)).endingStreak,0);
+  assert.equal(focusRhythm(focusReview(1,'2024-03-12',data)).weekdays[1].averageMinutes,null);
 });

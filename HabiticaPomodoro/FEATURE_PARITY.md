@@ -8,7 +8,7 @@ macOS、iOS、Android 共用业务规则与记录口径，界面采用各端原�
 |---|---|
 | 发布版本 | 3.2.0 · [macOS](https://github.com/allen7wang/pomo-app/releases/tag/v3.2.0)、[iOS](https://github.com/allen7wang/pomo-app/releases/tag/v3.2.0-ios)、[Android](https://github.com/allen7wang/pomo-app/releases/tag/v3.2.0-android) |
 | 当前源码 | 三端支持[单日任务专注明细](releases/v3.2.0.md)。macOS 3.2.0（build 23）、iOS 3.2.0（build 10）、Android 3.2.0（versionCode 9） |
-| Web 客户端 | 3.9.0（本地源码），见 [Web 客户端](#web-客户端)。浏览器内运行，数据存当前浏览器，`web/` 下 `node --test` |
+| Web 客户端 | 3.11.0-rc.1（本地候选版），见 [Web 客户端](#web-客户端)。浏览器版默认本机保存，身份版按账号保存，`web/` 下 `node --test --test-concurrency=1` |
 | 回归入口 | [Apple fixtures](fixtures/README.md)、[Android fixtures](../HabiticaPomodoroAndroid/fixtures/README.md)、[共享场景](../parity/README.md)、Web `node --test` |
 | 待设备验收 | Habitica 在线和账号切换、真实音频与锁屏后台、iCloud 跨设备传送、iOS 实际重签和主屏小组件、Android 真机 |
 
@@ -55,7 +55,7 @@ macOS、iOS、Android 共用业务规则与记录口径，界面采用各端原�
 
 ## Web 客户端
 
-`web/` 下的浏览器客户端为 3.9.0，沿用原生 3.2.0 的计时和统计规则。Web 额外支持复盘日期直达，每日任务排期和预计/实际对照，从当前任务日界起算的三套时间块模板，按每块目标预算推荐排期，区间内单项任务的跨日专注明细，以及从首页新建或选择任务并按本次自选时长开始专注。3.8 新增相邻周期投入对比、粘贴清单批量导入，以及随机场景不可用时的随包合成环境音。安排按任务日保存，原有番茄统计仍按完成自然日归集。3.9 新增本地工作区配置、任务专注笔记与今日排期日历文件导出。内部存储格式已升级为 4，沿用原存储键。设置、计时快照、Top3、番茄统计、日块进度、块达标历史和植物沿用原生 JSON 字段，存在 `localStorage` 的同一个 v2 键中，一次写入。v1 数据迁移后原键保留不动。无法解析的数据或由更新版本写入的数据只读不覆盖。共享场景 `parity/logical_day.json` 与 `parity/focus_review.json` 由 `web/*.test.mjs` 直接读取校验。
+`web/` 下的浏览器客户端为 3.11.0-rc.1，沿用原生 3.2.0 的计时和统计规则。Web 额外支持复盘日期直达，每日任务排期和预计/实际对照，从当前任务日界起算的三套时间块模板，按每块目标预算推荐排期，区间内单项任务的跨日专注明细，以及从首页新建或选择任务并按本次自选时长开始专注。3.8 新增相邻周期投入对比、粘贴清单批量导入，以及随机场景不可用时的随包合成环境音。安排按任务日保存，原有番茄统计仍按完成自然日归集。3.9 新增本地工作区配置、任务专注笔记与今日排期日历文件导出。3.10 候选版新增可视周安排、沉浸专注、跨页倒计时和 30/90 天专注日历。周计划可确认应用今天任务、保存复盘和选择下周承接。3.11 候选版新增三套可预览的专注场景，以及独立浏览器工作区的本机备份、恢复和已结束周的文件归档。场景偏好保存在独立设备键中，账号资料和关联同步数据不参与本机恢复。内部存储格式为 6，浏览器版沿用原存储键。设置、计时快照、Top3、番茄统计、日块进度、块达标历史和植物沿用原生 JSON 字段，存在 `localStorage` 的同一个 v2 键中，一次写入。v1 数据迁移后原键保留不动。无法解析的数据或由更新版本写入的数据只读不覆盖。共享场景 `parity/logical_day.json` 与 `parity/focus_review.json` 由 `web/*.test.mjs` 直接读取校验。
 
 | 模块 | Web 状态 | 说明 |
 |---|---|---|

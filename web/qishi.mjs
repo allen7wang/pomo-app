@@ -22,7 +22,7 @@ export function audioURL(file, pageURL) {
   return new URL(`${audioDirectory}${encodeURIComponent(file)}`, pageURL).href;
 }
 
-export function createAmbient({ presets, pageURL, createAudio, remember, recall, onFallback = () => {} }) {
+export function createAmbient({ presets, localOnly = false, pageURL, createAudio, remember, recall, onFallback = () => {} }) {
   let players = [];
   let scene = null;
   let sessionId = null;
@@ -68,6 +68,7 @@ export function createAmbient({ presets, pageURL, createAudio, remember, recall,
       audio.src = url;
       if (isPreview || !paused) audio.play().catch(() => {});
     }
+    if (localOnly) return attach(soundURL('Soft Noise.wav', pageURL), 100, true);
     for (const track of tracks) attach(audioURL(track.file, pageURL), track.volume, false);
   }
 
@@ -82,7 +83,7 @@ export function createAmbient({ presets, pageURL, createAudio, remember, recall,
 
   function startScene(volume) {
     sceneVolume = volume;
-    const preset = randomPreset(presets, remembered());
+    const preset = localOnly ? localSound : randomPreset(presets, remembered());
     if (!preset) return null;
     stopScene();
     scene = preset;
@@ -151,7 +152,7 @@ export function createAmbient({ presets, pageURL, createAudio, remember, recall,
     },
     preview(volume) {
       stopPreview();
-      const preset = randomPreset(presets, null);
+      const preset = localOnly ? localSound : randomPreset(presets, null);
       if (!preset) return null;
       playTracks(preset.tracks, volume, previewPlayers, true);
       previewTimer = setTimeout(stopPreview, 4000);
